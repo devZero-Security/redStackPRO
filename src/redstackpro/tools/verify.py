@@ -484,6 +484,117 @@ def _chain_validates(hostname, timeout=TIMEOUT):
 # stack: the view from the jumpbox
 
 
+# The scheduled task each bot vuln registers, and where its user comes from in
+# vulns_vars. A bot that silently never runs leaves the range looking right and
+# behaving wrong: no credential in memory, no coercion, nothing to capture, and
+# the operator blames their tooling. Nothing checked this before.
+_BOTS = (
+    ("rdp_scheduler", "connect_bot", ("bot_user",)),
+    ("responder", "responder_bot", ("bot_user",)),
+    ("ntlm_relay", "ntlm_bot", ("ntlm_relay_user", "bot_user")),
+)
+
+# Scheduled-task result codes that are NOT failures.
+#   0       the last run succeeded
+#   267009  SCHED_S_TASK_RUNNING, caught mid-run. Seen live and benign.
+#   267011  SCHED_S_TASK_HAS_NOT_RUN, which is normal right after a deploy but
+#           is ALSO what a missing batch-logon right looks like, so it is called
+#           out rather than passed silently.
+_TASK_OK = {"0", "267009"}
+_TASK_NOT_YET = "267011"
+
+
+def _host_vulns(host_vars):
+    """A host's vulns and vulns_vars, whatever kind prefix they carry."""
+    vulns, vars_ = [], {}
+    for key, value in host_vars.items():
+        if key.endswith("_vulns") and isinstance(value, list):
+            vulns = value
+        elif key.endswith("_vulns_vars") and isinstance(value, dict):
+            vars_ = value
+    return vulns, vars_
+
+
+def _expected_bots(host_vars):
+    """(task name, expected user) for every bot this host should be running."""
+    vulns, vars_ = _host_vulns(host_vars)
+    expected = []
+    for vuln, task, user_keys in _BOTS:
+        if vuln not in vulns:
+            continue
+        user = ""
+        for key in user_keys:
+            if vars_.get(key):
+                user = str(vars_[key])
+                break
+        if user:
+            expected.append((task, user))
+    if "schedule" in vulns:
+        schedule = vars_.get("schedule") or {}
+        if isinstance(schedule, dict):
+            expected.append((schedule.get("name") or "schedule_bot",
+                             str(schedule.get("user") or "SYSTEM")))
+    return expected
+
+
+def _check_bots(report, ssh, export):
+    """Each bot's scheduled task exists, runs as the user the topology named,
+    and last finished cleanly.
+
+    Read over WinRM, by driving the Ansible tree the deploy already staged on
+    the jumpbox: these are Windows range hosts, and this tool only ever holds an
+    SSH session to the jumpbox. The lab password is never in the export, so it
+    comes from the file provisioning left beside the playbook.
+    """
+    wanted = {name: _expected_bots(v) for name, v in export.hosts.items()}
+    wanted = {name: bots for name, bots in wanted.items() if bots}
+    if not wanted:
+        return
+
+    report.heading("the activity bots")
+    # No quotes anywhere in this PowerShell: it travels through an ssh argument
+    # and an ansible -a '...' before Windows ever sees it, and [char]124 is a
+    # pipe without needing one.
+    powershell = ("Get-ScheduledTask | ForEach-Object { $i = $_ | "
+                  "Get-ScheduledTaskInfo; ($_.TaskName, $_.Principal.UserId, "
+                  "$i.LastTaskResult) -join [char]124 }")
+    for host in sorted(wanted):
+        remote = (
+            'export PATH="$HOME/.local/bin:$PATH"; '
+            'export REDSTACKPRO_LAB_PASSWORD="$(cat ~/provision/.labpw 2>/dev/null)"; '
+            'cd ~/provision/ansible 2>/dev/null && '
+            "ansible %s -i inventory.yml -m ansible.windows.win_shell -a '%s' "
+            "2>/dev/null" % (host, powershell))
+        out = _ssh(ssh, remote)
+        seen = {}
+        for line in (out or "").splitlines():
+            parts = line.strip().split("|")
+            if len(parts) == 3:
+                seen[parts[0].strip()] = (parts[1].strip(), parts[2].strip())
+        if not seen:
+            report.note("%s did not answer, so its bots were not checked. The "
+                        "provisioning tree has to still be on the jumpbox for "
+                        "this" % host)
+            continue
+        for task, user in wanted[host]:
+            if task not in seen:
+                report.fail("%s is missing the %s task, so that activity never "
+                            "happens" % (host, task))
+                continue
+            ran_as, result = seen[task]
+            if user.split("\\")[-1].lower() not in ran_as.lower():
+                report.fail("%s runs %s as %s, but the topology named %s"
+                            % (host, task, ran_as or "nobody", user))
+            elif result in _TASK_OK:
+                report.pass_("%s %s runs as %s" % (host, task, ran_as))
+            elif result == _TASK_NOT_YET:
+                report.note("%s %s has not run yet (%s). Normal just after a "
+                            "deploy; if it persists, the user is missing the "
+                            "batch logon right" % (host, task, result))
+            else:
+                report.fail("%s %s last exited %s" % (host, task, result))
+
+
 def stack_plan(export):
     jumpboxes = export.of_kind("jumpbox")
     if not jumpboxes:
@@ -628,6 +739,8 @@ def check_stack(export, key, plan_only=False):
     # its kit half installed. It reports here at the end of its boot script
     # instead. No report is a warning, not a failure: the box may simply not have
     # finished yet, and the operator can still read its desktop marker. See #10.
+    _check_bots(report, ssh, export)
+
     report.heading("the Windows operator kit")
     windows_operators = [
         node for node in export.of_kind("operator")

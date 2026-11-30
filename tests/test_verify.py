@@ -499,3 +499,71 @@ def test_stack_refuses_once_when_ssh_cannot_get_in(tmp_path, monkeypatch, capsys
     with pytest.raises(verify.Refuse, match="cannot ssh to .*Permission denied"):
         verify.check_stack(export, None)
     assert "FAIL" not in capsys.readouterr().out
+
+
+def test_expected_bots_reads_the_tasks_a_host_should_run():
+    """A bot that silently never runs leaves a range looking right and behaving
+    wrong: no credential in memory, no coercion, nothing to capture, and the
+    operator blames their own tooling. The expectation comes from the export, so
+    it is whatever the topology actually asked for.
+    """
+    host = {
+        "redstackpro_kind": "dc",
+        "redstackpro_dc_vulns": ["rdp_scheduler", "responder", "ntlm_relay",
+                                 "schedule", "smbv1"],
+        "redstackpro_dc_vulns_vars": {
+            "bot_user": "north" + chr(92) + "robb.stark",
+            "ntlm_relay_user": "north" + chr(92) + "eddard.stark",
+            "schedule": {"name": "vault_bot", "user": "north" + chr(92) + "arya.stark"},
+        },
+    }
+    got = dict(verify._expected_bots(host))
+
+    assert got["connect_bot"].endswith("robb.stark")
+    assert got["responder_bot"].endswith("robb.stark")
+    # ntlm_relay prefers its own user over the shared bot_user.
+    assert got["ntlm_bot"].endswith("eddard.stark")
+    # schedule takes its task name from vulns_vars, not a fixed string.
+    assert "vault_bot" in got
+    assert "schedule_bot" not in got
+    # smbv1 is not a bot and must not invent a task.
+    assert len(got) == 4
+
+
+def test_a_schedule_bot_with_no_user_is_expected_to_run_as_system():
+    """schedule.user unset runs the task as SYSTEM, which the role does
+    deliberately: it leaves no user credential on the host to capture. The check
+    has to expect SYSTEM rather than report a missing user."""
+    host = {
+        "redstackpro_kind": "wks",
+        "redstackpro_wks_vulns": ["schedule"],
+        "redstackpro_wks_vulns_vars": {"schedule": {"command": "whoami"}},
+    }
+    assert dict(verify._expected_bots(host)) == {"schedule_bot": "SYSTEM"}
+
+
+def test_a_host_with_no_bots_expects_none():
+    assert verify._expected_bots({"redstackpro_kind": "srv"}) == []
+    assert verify._expected_bots(
+        {"redstackpro_kind": "srv", "redstackpro_srv_vulns": ["smbv1"]}) == []
+
+
+def test_the_benign_task_result_codes_are_not_failures():
+    """267009 is SCHED_S_TASK_RUNNING, caught mid-run, and was seen live on a
+    connect_bot that was perfectly healthy. 267011 is SCHED_S_TASK_HAS_NOT_RUN,
+    normal right after a deploy but also what a missing batch logon right looks
+    like, so it is called out rather than passed or failed."""
+    assert "0" in verify._TASK_OK
+    assert "267009" in verify._TASK_OK
+    assert verify._TASK_NOT_YET == "267011"
+    assert "267011" not in verify._TASK_OK
+
+
+def test_the_bot_probe_carries_no_quotes():
+    """The PowerShell travels through an ssh argument and an ansible -a '...'
+    before Windows sees it, so a quote anywhere in it would be eaten by one of
+    the three layers. [char]124 is a pipe without needing one."""
+    source = (ROOT / "src/redstackpro/tools/verify.py").read_text(encoding="utf-8")
+    probe = source.split("powershell = (", 1)[1].split(")\n", 1)[0]
+    assert "[char]124" in probe
+    assert "'" not in probe.replace('"', "")
