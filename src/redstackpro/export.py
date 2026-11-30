@@ -758,6 +758,41 @@ def _read_tree(root, prefix):
     return files
 
 
+def strip_ps_comments(text):
+    """Drop whole-line comments and blank lines from a PowerShell script.
+
+    HERE-STRING AWARE, and that is the whole difficulty. Everything between @'
+    and '@ (or @" and "@) is DATA: the MobaXterm INI, the Chromium bookmarks
+    JSON and the desktop marker text all ride in here-strings, where a blank
+    line is part of the file being written and a line starting with # would be
+    content rather than a comment. Stripping inside one would silently corrupt
+    what lands on the box, which is exactly the class of bug that cost every
+    MobaXterm session its key once already.
+
+    A here-string terminator must be at the start of its line, which is what
+    makes this safe to do by scanning lines.
+
+    Inline comments are deliberately left alone: a # inside a string literal is
+    not a comment, and telling those apart needs a real parser.
+    """
+    out, in_here = [], None
+    for line in text.splitlines():
+        if in_here is not None:
+            out.append(line)
+            if line.startswith(in_here):
+                in_here = None
+            continue
+        stripped = line.strip()
+        if stripped.endswith("@'"):
+            in_here = "'@"
+        elif stripped.endswith('@"'):
+            in_here = '"@'
+        elif not stripped or stripped.startswith("#"):
+            continue
+        out.append(line)
+    return "\n".join(out) + "\n"
+
+
 def static_files(provider="gcp"):
     """Modules for the target provider only, plus the whole role library.
 
@@ -784,7 +819,18 @@ def static_files(provider="gcp"):
     # Provider-agnostic boot scripts referenced by the generated terraform via
     # file() -- the offense Windows operator's setup, delivered as a metadata key
     # and run once at boot. Shipped for every provider so the file() resolves.
-    files.update(_read_tree(ASSETS / "terraform/scripts", "terraform/scripts"))
+    scripts = _read_tree(ASSETS / "terraform/scripts", "terraform/scripts")
+    # AWS embeds the operator setup script in user_data, which is capped at
+    # 16384 bytes and fails apply outright when it does not fit. Comments are
+    # about 40% of that script and buy ~5KB of the budget back, so the AWS copy
+    # ships stripped while the source keeps its reasoning. GCP carries the same
+    # script in a 256KB metadata key and Azure reads it from custom_data, so
+    # neither needs this and both get the readable one.
+    if str(provider) == "aws":
+        key = "terraform/scripts/operator_setup.ps1"
+        if key in scripts:
+            scripts[key] = strip_ps_comments(scripts[key])
+    files.update(scripts)
 
     files.update(_read_tree(ASSETS / "ansible/roles", "ansible/roles"))
     files["ansible/requirements.yml"] = (
