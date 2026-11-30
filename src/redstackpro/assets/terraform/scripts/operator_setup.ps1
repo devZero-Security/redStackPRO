@@ -387,6 +387,34 @@ Full log: $RspLogPath
 "@
     }
 }
+# Report the result to the jumpbox, so something other than a human with an RDP
+# session can tell whether the kit landed. This box has no WinRM, and a normal
+# account cannot reach its admin shares, so without this a range can pass every
+# check and still hand over an operator box with half its tooling missing. See
+# issue #10. Best effort and never fatal: the jumpbox is `guac` in the hosts
+# block, the key is already an authorized key for the platform account on every
+# host, and an offense stack allows its hosts to reach each other.
+if (Get-Command ssh -ErrorAction SilentlyContinue) {
+    $rspReport = @"
+host: $env:COMPUTERNAME
+when: $(Get-Date -Format s)
+result: $(if ($rspFailed.Count -eq 0) { 'complete' } else { 'incomplete' })
+missing: $($rspFailed -join ' ')
+installed: $(($rspVersions.Keys | ForEach-Object { "$_=$($rspVersions[$_])" }) -join ' ')
+"@
+    for ($try = 1; $try -le 3; $try++) {
+        $rspReport | & ssh -i $RspKeyPath -o StrictHostKeyChecking=no `
+            -o UserKnownHostsFile=NUL -o ConnectTimeout=10 -o BatchMode=yes `
+            "$operator@guac" `
+            "mkdir -p /opt/redstackpro/status && cat > /opt/redstackpro/status/$env:COMPUTERNAME" 2>&1 | Out-Null
+        if ($LASTEXITCODE -eq 0) { Write-Host "[+] result reported to the jumpbox"; break }
+        Write-Host "[*] jumpbox report attempt $try did not land"
+        Start-Sleep -Seconds (15 * $try)
+    }
+} else {
+    Write-Host "[!] no ssh client, cannot report the result to the jumpbox"
+}
+
 if ($rspFailed.Count -eq 0) {
     Write-Host "===== redStackPRO operator setup completed $(Get-Date) ====="
     Stop-Transcript

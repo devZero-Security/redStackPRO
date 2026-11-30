@@ -623,6 +623,41 @@ def check_stack(export, key, plan_only=False):
         report.fail("/opt/redstackpro/drop is missing, so the portal has no way "
                     "to hand a file to a range host")
 
+    # The Windows operator is the one host with no WinRM: it is never reached by
+    # Ansible, so it appears in no PLAY RECAP and nothing above would notice if
+    # its kit half installed. It reports here at the end of its boot script
+    # instead. No report is a warning, not a failure: the box may simply not have
+    # finished yet, and the operator can still read its desktop marker. See #10.
+    report.heading("the Windows operator kit")
+    windows_operators = [
+        node for node in export.of_kind("operator")
+        if str((node.get("overlay") or {}).get("os", "")).startswith("windows")
+    ]
+    if not windows_operators:
+        report.note("this export has no Windows operator, so there is no kit "
+                    "to report")
+    else:
+        reported = _ssh(ssh, "cat /opt/redstackpro/status/* 2>/dev/null")
+        for node in windows_operators:
+            name = (node.get("overlay") or {}).get("hostname") or node["id"]
+            entry = [block for block in (reported or "").split("host: ")
+                     if block.strip().startswith(name)]
+            if not entry:
+                report.note("%s has not reported its kit. It has no WinRM, so "
+                            "the only other way to check is the desktop marker "
+                            "over RDP" % name)
+                continue
+            body = entry[0]
+            if "result: complete" in body:
+                report.pass_("%s reported its operator kit complete" % name)
+            else:
+                missing = ""
+                for line in body.splitlines():
+                    if line.startswith("missing:"):
+                        missing = line.split(":", 1)[1].strip()
+                report.fail("%s reported an INCOMPLETE operator kit: %s"
+                            % (name, missing or "see its desktop marker"))
+
     report.heading("the certificate command ships on every redirector")
     _no_targets(report, plan["redirectors"], export.of_kind("redirector"),
                 "redirector", "certificate command")

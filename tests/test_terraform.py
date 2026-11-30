@@ -308,15 +308,21 @@ def test_the_aws_operator_boot_script_fits_in_user_data():
     budget is not, and this is the only place that would say so before apply.
 
     GCP carries the same script in a metadata key (256KB), so it is unaffected.
+
+    This measures the copy AWS actually EMBEDS, which is comment-stripped by
+    static_files, not the source. Measuring the source instead understates the
+    headroom by about 5KB and would make this fail long before apply would.
     """
     import base64
     import gzip
 
+    from redstackpro.export import static_files
+
     assets = ROOT / "src/redstackpro/assets/terraform"
-    script = (assets / "scripts/operator_setup.ps1").read_bytes()
+    embedded = static_files("aws")["terraform/scripts/operator_setup.ps1"]
     wrapper = (assets / "modules/aws/host/windows-setup.ps1.tftpl").read_bytes()
 
-    payload = len(base64.b64encode(gzip.compress(script, 9)))
+    payload = len(base64.b64encode(gzip.compress(embedded.encode("utf-8"), 9)))
     total = payload + len(wrapper)
     assert total < 16384, (
         "AWS user_data would be %d bytes, over the 16384 limit "
@@ -2004,3 +2010,106 @@ def test_the_setup_transcript_is_readable_by_the_operator():
         if r"C:\Windows\Temp" in ln and not ln.lstrip().startswith("#")
     ]
     assert not sends_user_there, sends_user_there
+
+
+def test_only_aws_gets_the_stripped_operator_script():
+    """AWS embeds the script in user_data, which is capped at 16384 bytes, so
+    its copy ships comment-stripped. GCP carries the same script in a 256KB
+    metadata key and Azure reads it from custom_data, and a readable script on
+    the box is worth more than bytes neither of them is short of.
+    """
+    from redstackpro.export import static_files
+
+    key = "terraform/scripts/operator_setup.ps1"
+    source = (ROOT / "src/redstackpro/assets" / key).read_text(encoding="utf-8")
+
+    aws = static_files("aws")[key]
+    assert aws != source
+    assert "# Chocolatey, then the operator kit" not in aws, \
+        "the AWS copy should have its comments stripped"
+
+    for provider in ("gcp", "azure"):
+        assert static_files(provider)[key] == source, provider
+
+
+def test_stripping_comments_never_touches_a_here_string():
+    """The MobaXterm INI, the Chromium bookmarks and the desktop marker text all
+    ride in here-strings, where a blank line is part of the file being written
+    and a line starting with # is content, not a comment. Stripping inside one
+    would silently corrupt what lands on the operator box, which is the same
+    class of bug that cost every MobaXterm session its key once already.
+    """
+    import re
+
+    from redstackpro.export import strip_ps_comments
+
+    source = (ROOT / "src/redstackpro/assets/terraform/scripts"
+              / "operator_setup.ps1").read_text(encoding="utf-8")
+    stripped = strip_ps_comments(source)
+
+    bodies = lambda t: re.findall(r"@['\"]\n(.*?)\n['\"]@", t, re.S)
+    before, after = bodies(source), bodies(stripped)
+
+    # A count, not an exact number: adding a here-string is normal, finding none
+    # would mean the regex stopped matching and this test silently proved nothing.
+    assert len(before) >= 5, "expected to find the script's here-strings"
+    assert before == after, "a here-string body changed under stripping"
+
+    # And a synthetic one that would catch a non-here-string-aware stripper: a
+    # comment-looking line and a blank line inside the data.
+    sample = "\n".join([
+        "# a real comment",
+        "$x = @'",
+        "# this is DATA, not a comment",
+        "",
+        "keep=1",
+        "'@",
+        "",
+        "# another real comment",
+        "$y = 1",
+    ])
+    out = strip_ps_comments(sample)
+    assert "# this is DATA, not a comment" in out
+    assert "# a real comment" not in out
+    assert "# another real comment" not in out
+    assert "$x = @'\n# this is DATA, not a comment\n\nkeep=1\n'@" in out
+
+
+def test_the_operator_box_reports_its_kit_to_the_jumpbox():
+    """The Windows operator has no WinRM, appears in no PLAY RECAP, and a normal
+    account cannot reach its admin shares, so before this a range could pass
+    every check and still hand over a box with half its tooling missing. The only
+    way to find out was a human opening an RDP session. It now reports at the end
+    of its boot script, over the key it already holds, to the jumpbox it already
+    knows as `guac`. See issue #10.
+    """
+    text = _operator_setup_text()
+
+    assert "$operator@guac" in text
+    assert "/opt/redstackpro/status/" in text
+    assert "result: $(if ($rspFailed.Count -eq 0) { 'complete' } else { 'incomplete' })" in text
+
+    # Best effort, never fatal: it retries, it is guarded on an ssh client
+    # existing, and nothing about it can change the script's exit code, which is
+    # what the boot wrapper keys its done marker off.
+    assert "Get-Command ssh -ErrorAction SilentlyContinue" in text
+    report = text.split("Report the result to the jumpbox", 1)[1]
+    # The closing block, at column 0. The same condition appears inside the
+    # report here-string, so an unanchored split would cut this short.
+    report = report.split("\nif ($rspFailed.Count -eq 0) {", 1)[0]
+    assert "for ($try = 1; $try -le 3; $try++)" in report
+    assert "exit " not in report, "reporting must never decide the exit code"
+
+
+def test_verify_stack_checks_the_windows_operator_kit():
+    """The reporting above is only worth having if something reads it. A missing
+    report is a note rather than a failure: the box may not have finished, and
+    the desktop marker is still there to read.
+    """
+    text = (ROOT / "src/redstackpro/tools/verify.py").read_text(encoding="utf-8")
+
+    assert "the Windows operator kit" in text
+    assert "/opt/redstackpro/status/" in text
+    assert "reported an INCOMPLETE operator kit" in text
+    # An export with no Windows operator must not fail this check.
+    assert "this export has no Windows operator" in text
