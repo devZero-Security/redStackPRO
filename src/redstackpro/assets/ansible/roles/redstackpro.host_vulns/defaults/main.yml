@@ -6,6 +6,12 @@ redstackpro_host_vulns: []
 # Per-path parameters (e.g. a writable_share's path/user/rights) carried on the
 # host overlay's vulns_vars and mapped in by the calling role.
 redstackpro_host_vulns_vars: {}
+
+# The autologon account, split by the compiler from vulns_vars autologon_user.
+# An empty domain means a local account, which is the built-in administrator
+# unless the topology named someone else.
+redstackpro_host_autologon_user: administrator
+redstackpro_host_autologon_domain: ""
 # Windows Defender posture. Off by default to match GOAD (mayfly ships it disabled);
 # set true (a per-host or per-range canvas toggle) to leave Defender enabled. See
 # disable_defender.yml.

@@ -1062,8 +1062,21 @@ class AnsiblePlan:
         an id everywhere and have this compile quietly drop the ones its
         provider cannot land (see VULN_PROVIDERS)."""
         prefix = "redstackpro_%s_" % node["kind"]
-        return {prefix + k: (self._provider_vulns(v) if k == "vulns" else v)
-                for k, v in sorted(node.get("overlay", {}).items())}
+        vars_ = {prefix + k: (self._provider_vulns(v) if k == "vulns" else v)
+                 for k, v in sorted(node.get("overlay", {}).items())}
+        # autologon names its account in the NETBIOS\user form every canvas user
+        # picker writes, but Winlogon wants DefaultDomainName and
+        # DefaultUserName as separate values. Split it here rather than in the
+        # role: redstackpro_user_passwords above is keyed both ways for exactly
+        # this reason, to keep backslash handling out of Jinja.
+        overlay = node.get("overlay", {}) or {}
+        vv = overlay.get("vulns_vars")
+        account = vv.get("autologon_user") if isinstance(vv, dict) else None
+        if account:
+            domain, _, name = str(account).rpartition("\\")
+            vars_[prefix + "autologon_user"] = name or str(account)
+            vars_[prefix + "autologon_domain"] = domain
+        return vars_
 
     def _group_vars(self):
         """No key material, only a path. The compiler emits a variable and never

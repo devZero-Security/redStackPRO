@@ -115,4 +115,6 @@
   vars:
     redstackpro_host_vulns: "{{ redstackpro_srv_vulns | default([]) }}"
     redstackpro_host_vulns_vars: "{{ redstackpro_srv_vulns_vars | default({}) }}"
+    redstackpro_host_autologon_user: "{{ redstackpro_srv_autologon_user | default('administrator') }}"
+    redstackpro_host_autologon_domain: "{{ redstackpro_srv_autologon_domain | default('') }}"
   when: redstackpro_srv_os | default('windows') is match('^windows')

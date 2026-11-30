@@ -793,3 +793,83 @@ def test_groups_only_an_acl_names_are_created_with_the_domain():
         assert name in root["groups"]
     essos = yaml.safe_load(generate(GOAD_FULL)["ansible/vars/domains/essos.local.yml"])
     assert {"DragonsFriends", "Spys"} <= set(essos["groups"])
+
+
+def test_the_autologon_account_is_split_for_winlogon():
+    """The autologon vuln always configured the built-in administrator. The role
+    read redstackpro_host_autologon_user and the compiler never set it, so the
+    default was what every range got and a scenario could not say who signs in.
+
+    Winlogon wants the domain and the user name as separate values, and the
+    canvas pickers write the qualified NETBIOS form, so the compiler splits it.
+    Deliberately not done in the role: redstackpro_user_passwords is keyed both
+    bare and qualified for exactly this reason, to keep backslash parsing out of
+    Jinja.
+    """
+    import copy
+
+    topology = copy.deepcopy(GOAD_LIGHT)
+    for node in topology["nodes"]:
+        if node["id"] == "castelblack":
+            overlay = node.setdefault("overlay", {})
+            overlay.setdefault("vulns", []).append("autologon")
+            overlay.setdefault("vulns_vars", {})["autologon_user"] = \
+                "NORTH" + chr(92) + "robb.stark"
+            break
+    else:
+        pytest.fail("castelblack is missing from goad-light")
+
+    host = yaml.safe_load(
+        generate(topology)["ansible/host_vars/def-castelblack.yml"])
+
+    assert host["redstackpro_srv_autologon_user"] == "robb.stark"
+    assert host["redstackpro_srv_autologon_domain"] == "NORTH"
+
+
+def test_an_unqualified_autologon_account_stays_a_local_sign_in():
+    """A bare name has no domain part, so no DefaultDomainName is written and the
+    sign-in stays local. That is what the built-in administrator default is, and
+    it is the behaviour every range had before the account became a choice.
+    """
+    import copy
+
+    topology = copy.deepcopy(GOAD_LIGHT)
+    for node in topology["nodes"]:
+        if node["id"] == "castelblack":
+            overlay = node.setdefault("overlay", {})
+            overlay.setdefault("vulns", []).append("autologon")
+            overlay.setdefault("vulns_vars", {})["autologon_user"] = "localadmin"
+            break
+
+    host = yaml.safe_load(
+        generate(topology)["ansible/host_vars/def-castelblack.yml"])
+
+    assert host["redstackpro_srv_autologon_user"] == "localadmin"
+    assert host["redstackpro_srv_autologon_domain"] == ""
+
+
+def test_the_autologon_role_takes_the_split_values_and_parses_nothing():
+    """The three host roles hand the already-split pair down, and the task writes
+    DefaultDomainName only for a domain account. The role does no backslash
+    handling of its own, which is the whole point of splitting in the compiler.
+    """
+    role = (ROOT / "src/redstackpro/assets/ansible/roles"
+            / "redstackpro.host_vulns/tasks/autologon.yml").read_text(
+                encoding="utf-8")
+
+    assert "redstackpro_host_autologon_user | default('administrator')" in role
+    assert "redstackpro_host_autologon_domain | default('')" in role
+    assert "'DefaultDomainName'" in role
+    assert "if _rsp_autologon_domain else []" in role
+    # The password is looked up by the bare name, which user_passwords is keyed
+    # by, so no qualified string has to be rebuilt here.
+    assert "get(" + chr(10) in role or "get(" in role
+    assert chr(92) + chr(92) not in role.split("- name:", 1)[1], \
+        "the role must not parse backslashes"
+
+    for kind in ("wks", "srv", "dc"):
+        main = (ROOT / "src/redstackpro/assets/ansible/roles"
+                / ("redstackpro.%s/tasks/main.yml" % kind)).read_text(
+                    encoding="utf-8")
+        assert "redstackpro_host_autologon_user" in main, kind
+        assert "redstackpro_host_autologon_domain" in main, kind

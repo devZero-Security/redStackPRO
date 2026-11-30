@@ -179,6 +179,9 @@ export const VULN_PARAMS = {
     { key: "gpo_abuse.name", label: "GPO name", about: "GPO name. Default StarkWallpaper.", example: "StarkWallpaper" },
     { key: "gpo_abuse.link", label: "Linked to", pick: "ou", about: "Where the GPO is linked, as a distinguished name. Default the domain root." },
   ],
+  autologon: [
+    { key: "autologon_user", label: "Signs in as", pick: "domain_user", about: "Account signed in automatically, whose cleartext password lands in the Winlogon key. Default the built-in administrator.", example: "NORTH\\robb.stark" },
+  ],
   rdp_scheduler: [
     { key: "bot_user", label: "Bot user", required: true, pick: "domain_user", about: "Domain user the logon bot runs as.", example: "NORTH\\robb.stark" },
     { key: "bot_interval_minutes", label: "Logon every (minutes)", input: "number", about: "How often the logon bot logs on, in minutes. Default 3.", example: 3 },

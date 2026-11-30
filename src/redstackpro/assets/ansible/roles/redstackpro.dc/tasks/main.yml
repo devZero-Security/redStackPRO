@@ -218,6 +218,8 @@
   vars:
     redstackpro_host_vulns: "{{ redstackpro_dc_vulns | default([]) }}"
     redstackpro_host_vulns_vars: "{{ redstackpro_dc_vulns_vars | default({}) }}"
+    redstackpro_host_autologon_user: "{{ redstackpro_dc_autologon_user | default('administrator') }}"
+    redstackpro_host_autologon_domain: "{{ redstackpro_dc_autologon_domain | default('') }}"
 
 # Domain-level attack paths that target member computers (unconstrained
 # delegation, shadow credentials) are NOT applied here: the members have not

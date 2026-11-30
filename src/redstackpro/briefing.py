@@ -459,6 +459,12 @@ def range_briefing(document, registry=None, provider=None):
         vulns = ov.get("vulns") or []
         vv = ov.get("vulns_vars") if isinstance(ov.get("vulns_vars"), dict) else {}
         name = ov.get("hostname", h["id"])
+        if "autologon" in vulns:
+            activity.append((name, "autologon (Winlogon)",
+                             vv.get("autologon_user") or "administrator",
+                             "signs in at boot, and its cleartext password sits "
+                             "in the Winlogon registry key", "at boot",
+                             "autologon"))
         if "rdp_scheduler" in vulns and vv.get("bot_user"):
             activity.append((name, "logon bot (connect_bot)", vv["bot_user"],
                              "logs on and maps \\\\localhost\\C$, so the credentials "

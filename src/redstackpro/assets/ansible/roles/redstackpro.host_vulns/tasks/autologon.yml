@@ -1,17 +1,34 @@
 ---
 # Leave an auto-logon credential in the registry: AutoAdminLogon on with the user
 # name and a cleartext DefaultPassword, which anyone who can read the Winlogon key
-# recovers. Uses the lab password so the account it names actually logs on.
+# recovers.
+#
+# The account comes from vulns_vars autologon_user and falls back to the built-in
+# administrator. It used to read a variable the compiler never set, so every range
+# got the local administrator whatever the scenario asked for (#6).
+#
+# The compiler splits NETBIOS\user into its name and domain parts (see
+# _overlay_vars), because Winlogon wants DefaultDomainName as a value of its own
+# and backslash handling does not belong in Jinja. The password lookup uses the
+# bare name, which redstackpro_user_passwords is keyed by.
 - name: Enable auto-logon with a cleartext credential
   ansible.windows.win_regedit:
     path: HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon
     name: "{{ item.name }}"
     data: "{{ item.data }}"
     type: string
-  loop:
-    - { name: "AutoAdminLogon", data: "1" }
-    - { name: "DefaultUserName", data: "{{ redstackpro_host_autologon_user | default('administrator') }}" }
-    - { name: "DefaultPassword", data: "{{ (redstackpro_user_passwords | default({})).get(redstackpro_host_autologon_user | default('administrator'), redstackpro_lab_password) }}" }
+  loop: "{{ _rsp_autologon_entries }}"
+  vars:
+    _rsp_autologon_user: "{{ redstackpro_host_autologon_user | default('administrator') }}"
+    _rsp_autologon_domain: "{{ redstackpro_host_autologon_domain | default('') }}"
+    _rsp_autologon_entries: >-
+      {{ [{'name': 'AutoAdminLogon', 'data': '1'},
+           {'name': 'DefaultUserName', 'data': _rsp_autologon_user},
+           {'name': 'DefaultPassword',
+            'data': (redstackpro_user_passwords | default({})).get(
+                      _rsp_autologon_user, redstackpro_lab_password)}]
+         + ([{'name': 'DefaultDomainName', 'data': _rsp_autologon_domain}]
+            if _rsp_autologon_domain else []) }}
   loop_control:
     label: "{{ item.name }}"
   # console_signin.yml reboots a client when this changed.

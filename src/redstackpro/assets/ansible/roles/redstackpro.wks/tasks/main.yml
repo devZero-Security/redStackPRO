@@ -71,3 +71,5 @@
   vars:
     redstackpro_host_vulns: "{{ redstackpro_wks_vulns | default([]) }}"
     redstackpro_host_vulns_vars: "{{ redstackpro_wks_vulns_vars | default({}) }}"
+    redstackpro_host_autologon_user: "{{ redstackpro_wks_autologon_user | default('administrator') }}"
+    redstackpro_host_autologon_domain: "{{ redstackpro_wks_autologon_domain | default('') }}"

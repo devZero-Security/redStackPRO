@@ -19,7 +19,22 @@ versioning, and dates are UTC.
   installed major against the one that format was verified against and notes a
   mismatch on the desktop rather than leaving missing sessions unexplained.
 
+- The autologon vulnerability takes the account it signs in as, from a user
+  picker in the vulnerability settings, through the new `autologon_user` setting.
+  A domain account is signed in as that domain, since the compiler splits the
+  `NETBIOS\user` the picker writes into the two values Winlogon wants, and the
+  cleartext password left in the registry is that account's real deployed
+  password. The briefing's user activity table names whoever autologons, beside
+  the bots. An unset picker keeps the previous behaviour, the built-in local
+  administrator.
+
 ### Fixed
+
+- The autologon vulnerability no longer ignores the account a range asked for.
+  The role read a variable the compiler never set, so every deploy signed in the
+  built-in administrator whatever the scenario wanted. This matters more since
+  0.10.0, where the console sign-in option defers to the autologon user when it
+  is ticked.
 
 - The Windows operator box no longer seeds MobaXterm's saved sessions when
   MobaXterm itself failed to install, which was the one leftover that made a
