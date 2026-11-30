@@ -742,34 +742,40 @@ def check_stack(export, key, plan_only=False):
     _check_bots(report, ssh, export)
 
     report.heading("the Windows operator kit")
+    # of_kind returns host NAMES, not nodes, and the overlay has already been
+    # flattened into host_vars by the compiler, so the os lives under the kind
+    # prefix. Reading it as a node crashed this check on its first live run.
     windows_operators = [
-        node for node in export.of_kind("operator")
-        if str((node.get("overlay") or {}).get("os", "")).startswith("windows")
+        name for name in export.of_kind("operator")
+        if str(export.hosts[name].get("redstackpro_operator_os", ""))
+        .lower().startswith("windows")
     ]
     if not windows_operators:
         report.note("this export has no Windows operator, so there is no kit "
                     "to report")
     else:
         reported = _ssh(ssh, "cat /opt/redstackpro/status/* 2>/dev/null")
-        for node in windows_operators:
-            name = (node.get("overlay") or {}).get("hostname") or node["id"]
+        for host in windows_operators:
+            short = export.hosts[host].get("redstackpro_host_shortname") or host
             entry = [block for block in (reported or "").split("host: ")
-                     if block.strip().startswith(name)]
+                     if block.strip().lower().startswith(
+                         str(short).lower().replace("-", "")[:8])
+                     or short.lower() in block.lower()]
             if not entry:
                 report.note("%s has not reported its kit. It has no WinRM, so "
                             "the only other way to check is the desktop marker "
-                            "over RDP" % name)
+                            "over RDP" % host)
                 continue
             body = entry[0]
             if "result: complete" in body:
-                report.pass_("%s reported its operator kit complete" % name)
+                report.pass_("%s reported its operator kit complete" % host)
             else:
                 missing = ""
                 for line in body.splitlines():
                     if line.startswith("missing:"):
                         missing = line.split(":", 1)[1].strip()
                 report.fail("%s reported an INCOMPLETE operator kit: %s"
-                            % (name, missing or "see its desktop marker"))
+                            % (host, missing or "see its desktop marker"))
 
     report.heading("the certificate command ships on every redirector")
     _no_targets(report, plan["redirectors"], export.of_kind("redirector"),

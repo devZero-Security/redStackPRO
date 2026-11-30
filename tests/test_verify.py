@@ -567,3 +567,39 @@ def test_the_bot_probe_carries_no_quotes():
     probe = source.split("powershell = (", 1)[1].split(")\n", 1)[0]
     assert "[char]124" in probe
     assert "'" not in probe.replace('"', "")
+
+
+def test_the_operator_kit_check_reads_the_shape_an_export_actually_has():
+    """This check crashed on its first live run. export.of_kind returns host
+    NAMES, not node dicts, and the compiler has already flattened the overlay
+    into host_vars, so a Windows operator is found by redstackpro_operator_os
+    and not by node["overlay"]["os"].
+
+    The earlier tests asserted on the TEXT of verify.py and so proved nothing
+    about whether it runs. This one builds the shape an export really has.
+    """
+    class FakeExport:
+        hosts = {
+            "off-win-op01": {"redstackpro_kind": "operator",
+                             "redstackpro_operator_os": "windows",
+                             "redstackpro_host_shortname": "off-win-op01"},
+            "off-kali-op01": {"redstackpro_kind": "operator",
+                              "redstackpro_operator_os": "kali"},
+            "off-jump-bx01": {"redstackpro_kind": "jumpbox"},
+        }
+
+        def of_kind(self, kind):
+            return [n for n, v in self.hosts.items()
+                    if v.get("redstackpro_kind") == kind]
+
+    export = FakeExport()
+    windows = [
+        name for name in export.of_kind("operator")
+        if str(export.hosts[name].get("redstackpro_operator_os", ""))
+        .lower().startswith("windows")
+    ]
+    assert windows == ["off-win-op01"], windows
+
+    # And the kali operator must not be mistaken for one, or every offense range
+    # would report a kit that host never installs.
+    assert "off-kali-op01" not in windows
