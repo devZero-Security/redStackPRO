@@ -285,3 +285,160 @@ When a topology has a Windows 10 or 11 host, the export's `DEPLOYMENT-GUIDE.md`
 carries the same note. On GCP and AWS these hosts boot Windows Server 2022, so
 this does not apply there.
 
+
+## AWS quotas and regional planning
+
+AWS quotas are per region, and a compile does not check them against your account.
+Scope them before you deploy, so an apply does not fail partway and leave partial
+infrastructure running and billing. Every item below is per region: a new region
+means re-checking these.
+
+### Elastic IPs
+
+The AWS default is 5 Elastic IPs per region (Service Quotas code `L-0263D0A3`,
+"EC2-VPC Elastic IPs"). The export allocates one for each host that takes a public
+address (the jumpbox and, on the attack side, the redirector) and one for each
+network that builds a NAT gateway.
+
+| Range            | Elastic IPs | What takes them                  |
+|------------------|-------------|----------------------------------|
+| Defense/AD range | about 2     | jumpbox, NAT gateway             |
+| Offense range    | about 3     | jumpbox, redirector, NAT gateway |
+
+At the default of 5, a region holds only one or two concurrent ranges. Request an
+increase per region in advance:
+
+    aws service-quotas request-service-quota-increase --service-code ec2 --quota-code L-0263D0A3 --desired-value <n> --region <region>
+
+An EIP shortfall surfaces at provisioning, after the instances are already up, so a
+failed apply leaves them running. Destroy the partial range explicitly (see
+**Managing a range: status, start, stop, teardown** in [[Deploying a Range]]) rather than leaving it to bill.
+
+### vCPUs
+
+AWS caps running On-Demand instance vCPUs per region under "Running On-Demand
+Standard (A, C, D, H, I, M, R, T, Z) instances". Hosts are mostly `t3.large` and
+`t3.medium` (2 vCPU each), so a large AD range (for example full GOAD plus a SIEM)
+can exceed the default. Check the quota and raise it before large deploys.
+
+### Kali Marketplace subscription
+
+If a topology includes a Kali operator, the Kali AMI needs a one-time Marketplace
+subscription on the account. A subscription covers the whole account, every
+region. redStackPRO generates code and never performs account actions, so you
+subscribe once yourself.
+
+### Key pair name
+
+An EC2 key pair name is region-global (unique per region across the account). The
+export names the key pair `<prefix>-key` plus a random suffix per deployment, kept in
+that deployment's Terraform state (the auto-stop IAM role and schedule get the same
+suffix), so two ranges in one region never collide on it, even with the same
+prefix. A distinct prefix per range still keeps host names clear.
+
+## GCP quotas and setup
+
+A GCP deploy needs a project with billing enabled, the right API turned on, and
+enough quota. A compile does not check any of this against your account.
+
+### Project and billing
+
+GCP resources live inside a project, and a project needs billing enabled before it
+will create anything. If you do not already have one:
+
+    gcloud projects create <project-id> --organization=<org-id>
+    gcloud billing projects link <project-id> --billing-account=<billing-account-id>
+
+Or create the project and link a billing account from the console
+(console.cloud.google.com). Either way, `project` in `deploy.tfvars` is this
+project's id, not its display name or number.
+
+### Compute Engine API
+
+The export's GCP module only creates Compute Engine resources (instances,
+networks, addresses, routers, NAT), so that is the one API to enable:
+
+    gcloud services enable compute.googleapis.com --project <project-id>
+
+The export does not touch Cloud DNS or any other GCP API. The redirector's DNS A
+record is something you create by hand at your own registrar, not a GCP resource.
+See [[Deploying a Range]].
+
+### vCPU quota
+
+GCP caps running Compute Engine vCPUs per project under `CPUS_ALL_REGIONS`
+(default 32 per project, not per region). This is the quota that actually bites: a
+topology with enough hosts can exceed it well before any single-region or
+machine-type limit does. Check it, and raise it if needed, under IAM & Admin >
+Quotas in the console, filtered to the Compute Engine API, before a large deploy.
+
+### External IP quota
+
+The export reserves a static external address for the jumpbox, and for a
+redirector on the attack side, so each range holds one or two per region. GCP also
+caps external IP addresses per region. Check the same Quotas page, filtered to
+Compute Engine "IP addresses", before running more than a couple of ranges in one
+region.
+
+**Flag:** unlike AWS's `service-quotas` CLI, a GCP quota increase is normally
+requested through the console UI, not a single scriptable command. Confirm the
+current process in the console before planning around a CLI-only flow.
+
+## Azure quotas and setup
+
+An Azure deploy needs a subscription, the resource providers the export uses,
+and enough quota. Unlike AWS and GCP, the deploy checks the quota itself
+before it applies. In short:
+
+- **Subscription.** `subscription_id` in `deploy.tfvars`. Find it with
+  `az account show --query id -o tsv`.
+- **Resource providers.** Microsoft.DevTestLab has to be registered for the
+  auto-stop schedule (every shipped blueprint sets one). The core set
+  (Microsoft.Compute, Microsoft.Network, Microsoft.Storage,
+  Microsoft.ManagedIdentity, and the rest) is registered by Terraform at apply
+  when your identity may register providers.
+- **vCPUs.** Azure caps vCPUs per region in total and per size family. A new
+  or trial subscription often has only 4 to 10 regional vCPUs and family
+  quotas around 10; the full `redstack` needs 16.
+- **Size restrictions.** Some subscriptions are barred from a size or a whole
+  size family in a region (`SkuNotAvailable`). Override the size per role with
+  `vm_sizes` in `deploy.tfvars`.
+- **Public IPs.** The tested blueprints take 2 (defense) or 3 (offense): the
+  jumpbox, the NAT gateway, and on offense the redirector. Each further
+  redirector or NAT gateway adds one.
+
+The commands, the default size per role, and what the preflight checks are in
+[[Cloud Prerequisites]].
+
+## Ingress ports by node kind
+
+Every rule that admits traffic from outside the range exists because an edge called
+for it or because of `operator_source_ranges`; nothing is open to the internet by
+default. Inside, an offense stack is open to itself: every host accepts all traffic
+from the stack's own networks, peered ones included. A defense range stays
+segmented: domain hosts and the SIEM accept all traffic from their own segment, and
+everything else is edge derived. Egress is
+a separate question: the cloud providers leave the security group or firewall open at
+egress, and what actually leaves is decided by a segment's `egress` field and its NAT
+or internet gateway routing, not by a port rule.
+
+| Node kind | Source | Port | Protocol | Purpose |
+|---|---|---|---|---|
+| jumpbox | `operator_source_ranges` | 22 | tcp | operator ssh access |
+| jumpbox | `operator_source_ranges` | 443 | tcp | the Guacamole portal, `access_mode: public` (default) only |
+| jumpbox | `operator_source_ranges` | the `vpn_port` overlay (default 51820 WireGuard, 1194 OpenVPN) | the `vpn_protocol` overlay (udp or tcp) | operator VPN access, `access_mode: wireguard` or `openvpn` only; the portal then sits behind this tunnel instead of on 443 |
+| jumpbox | its own segment | all | all | the foothold rule: accepts traffic range hosts initiate back to it, such as a coerced or relayed NTLM callback, or a pivot return |
+| redirector | `0.0.0.0/0` | the `fronts` edge's `listen_port` (443 in every shipped example) | tcp, or udp when the edge's protocol is `dns` | the fronted C2 traffic |
+| redirector | `0.0.0.0/0` | 80 | tcp | the Certbot ACME http-01 challenge, and the http to https redirect |
+| teamserver | the redirector on a `fronts` edge | the edge's `upstream_port` (443 in every shipped example) | tcp, or udp when the edge's protocol is `dns` | fronted C2 traffic forwarded by the redirector |
+| teamserver | the operator(s) that drive it | Mythic 7443, Sliver 31337, Adaptix 4321 | tcp | the C2's own operator control plane (a `none` teamserver opens none; see the note below) |
+| collector | senders on a `logs_to` edge | the collector's `ingest_port` overlay, default 5044 | tcp | log shipping ingest, Logstash's beats input by default |
+
+The jumpbox also reaches every host it manages, on 22 (ssh) or 5986 (WinRM), plus
+3389 when the Guacamole portal needs an RDP tile (a Windows host, or a desktop mode
+Kali operator). Those rules sit on the managed host's own firewall entry, not the
+jumpbox's, so they are not in the table above.
+
+**The `none` teamserver.** A `none` teamserver stands up no service. It is a plain
+Debian box for a custom, operator-supplied C2 (OC2, Cobalt Strike, or any C2 you
+bring), so redStackPRO opens no control port for it.
