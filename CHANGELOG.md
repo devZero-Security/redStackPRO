@@ -5,7 +5,25 @@ versioning, and dates are UTC.
 
 ## [Unreleased]
 
+### Added
+
+- The Windows operator box records the version of every tool it installed, in the
+  setup transcript and on the desktop marker, so a problem that appears after a
+  tool ships a new release can be tied to a version instead of guessed at. The
+  kit is deliberately not pinned: the MobaXterm package fetches its installer
+  from the vendor's own site and old release URLs are retired, so a pin makes
+  permanent exactly the failure a floating version recovers from, and the other
+  four tools are installed and left alone. MobaXterm is the one tool redStackPRO
+  holds a configuration contract with, since its saved sessions are written by
+  hand into `MobaXterm.ini` in a positional format, so the box compares the
+  installed major against the one that format was verified against and notes a
+  mismatch on the desktop rather than leaving missing sessions unexplained.
+
 ### Fixed
+
+- The Windows operator box no longer seeds MobaXterm's saved sessions when
+  MobaXterm itself failed to install, which was the one leftover that made a
+  failed install look like a working one.
 
 - The Windows operator box no longer reports a successful setup when part of its
   operator kit failed to install. The kit (MobaXterm, 7zip, Chromium, VS Code,

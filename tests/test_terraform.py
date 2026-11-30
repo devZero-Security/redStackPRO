@@ -1887,3 +1887,62 @@ def test_the_azure_operator_extension_survives_a_failed_kit():
                and "commandToExecute" in line]
     assert len(command) == 1, "expected one operator setup commandToExecute"
     assert command[0].rstrip().endswith("; exit 0\\\"\""), command[0][-60:]
+
+
+def test_the_operator_kit_records_what_it_installed():
+    """Nothing recorded which versions a box actually received, so "it broke
+    after an update" was unfalsifiable. The version of every kit package is read
+    off its nuspec and reported in the transcript and on the desktop marker.
+    """
+    text = _operator_setup_text()
+
+    assert "$rspVersions = [ordered]@{}" in text
+    assert "local-name()='version'" in text
+    assert "$rspVersions[$pkg] = $ver" in text
+    # And it reaches the operator, on both the success and the failure marker.
+    assert text.count("$($rspVersions.Keys | ForEach-Object") == 2
+
+
+def test_the_operator_kit_pins_no_versions():
+    """Pinning is deliberately not the answer here. The MobaXterm package fetches
+    its installer from the vendor's own site and old release URLs get retired, so
+    a pin makes permanent exactly the break a floating version recovers from.
+    The other four are installed and left alone, so their versions cannot break
+    anything. See issue #7 and the prefer-latest house rule.
+    """
+    text = _operator_setup_text()
+
+    install = [ln for ln in text.splitlines() if "choco install" in ln]
+    assert install, "expected the kit install line"
+    for line in install:
+        assert "--version" not in line, line
+
+
+def test_mobaxterm_sessions_are_only_seeded_when_mobaxterm_installed():
+    """The INI was written unconditionally, so a box that failed to install
+    MobaXterm still got a MobaXterm config: the one artefact that makes a failed
+    install look like a working one.
+    """
+    text = _operator_setup_text()
+
+    guard = text.index("if ($rspMobaVersion) {")
+    write = text.index(r'[System.IO.File]::WriteAllText("$mobaDir\MobaXterm.ini"')
+    assert guard < write, "the INI write must sit behind the installed check"
+    assert "MobaXterm is not installed, skipping its saved sessions" in text
+
+
+def test_the_mobaxterm_format_check_starts_disabled():
+    """The INI is hand-written with positional session fields, so a release that
+    moves that format costs the saved sessions silently. The check compares the
+    installed major against a verified-good one, and that constant ships EMPTY on
+    purpose: a guessed value would warn on every range and teach people to ignore
+    the marker. It gets filled from the first live deploy that verifies sessions.
+    """
+    text = _operator_setup_text()
+
+    assert "$RspMobaIniVerifiedFor = ''" in text, \
+        "the verified-against major must ship empty until a live deploy sets it"
+    # The comparison exists and is gated on the constant being set, so an empty
+    # one records the version without ever warning.
+    assert "if ($rspMobaVersion -and $RspMobaIniVerifiedFor) {" in text
+    assert "$installedMajor -ne $RspMobaIniVerifiedFor" in text

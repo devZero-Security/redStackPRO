@@ -158,6 +158,16 @@ $env:PATH = [System.Environment]::GetEnvironmentVariable("PATH", "Machine") + ";
 # non-zero, which is what lets the boot wrapper withhold its done marker.
 $rspFailed = @()
 
+# What each package actually installed, so "it broke after an update" becomes
+# diagnosable. Nothing is pinned: a pinned MobaXterm fails MORE often, since the
+# package fetches from the vendor's site and old release URLs get retired.
+$rspVersions = [ordered]@{}
+
+# MobaXterm major the hand-written MobaXterm.ini below was verified against, as
+# a bare number. EMPTY until a live deploy records one: a guessed value would
+# warn on every range and train people to ignore it. See issue #7.
+$RspMobaIniVerifiedFor = ''
+
 if (-not (Test-Path $choco)) {
     Write-Host "[!] chocolatey never installed, skipping the operator kit"
     $rspFailed = @('chocolatey', 'mobaxterm', '7zip', 'chromium', 'vscode', 'git')
@@ -178,11 +188,37 @@ if (-not (Test-Path $choco)) {
             if (-not (Test-Path $pkgDir)) { Start-Sleep -Seconds (20 * $try) }
         }
         if (Test-Path $pkgDir) {
-            Write-Host "[+] $pkg installed"
+            # local-name() so the nuspec's namespace does not matter.
+            $ver = ''
+            try {
+                $nuspec = Join-Path $pkgDir "$pkg.nuspec"
+                if (Test-Path $nuspec) {
+                    $ver = (Select-Xml -Path $nuspec `
+                        -XPath "//*[local-name()='version']").Node.InnerText
+                }
+            } catch { }
+            if (-not $ver) { $ver = 'unknown' }
+            $rspVersions[$pkg] = $ver
+            Write-Host "[+] $pkg installed, version $ver"
         } else {
             Write-Host "[!] $pkg FAILED after 3 attempts"
             $rspFailed += $pkg
         }
+    }
+}
+
+# The only package this script has a config contract with. The rest are
+# installed and left alone, so their versions cannot break anything.
+$rspMobaNote = ''
+$rspMobaVersion = $rspVersions['mobaxterm']
+if ($rspMobaVersion -and $RspMobaIniVerifiedFor) {
+    $installedMajor = ($rspMobaVersion -split '\.')[0]
+    if ($installedMajor -ne $RspMobaIniVerifiedFor) {
+        $rspMobaNote = "MobaXterm $rspMobaVersion is newer than the $RspMobaIniVerifiedFor" +
+            " this box's saved sessions were written for. If the redStackPRO" +
+            " sessions are missing or prompt for a password, the session format" +
+            " changed; the SSH key is still at $RspKeyPath."
+        Write-Host "[!] $rspMobaNote"
     }
 }
 
@@ -254,10 +290,16 @@ $mobaIni = $mobaIni.Replace('__RSP_KEY__', $RspKeyPath)
 
 # No BOM: MobaXterm silently rejects a UTF-8 BOM and recreates a blank config.
 $utf8NoBom = New-Object System.Text.UTF8Encoding $false
-foreach ($dir in $profileDirs) {
-    $mobaDir = "$dir\AppData\Roaming\MobaXterm"
-    New-Item -ItemType Directory -Force -Path $mobaDir | Out-Null
-    [System.IO.File]::WriteAllText("$mobaDir\MobaXterm.ini", $mobaIni, $utf8NoBom)
+# Only when MobaXterm is actually here: seeding a config for an absent
+# application is the one artefact that makes a failed install look fine.
+if ($rspMobaVersion) {
+    foreach ($dir in $profileDirs) {
+        $mobaDir = "$dir\AppData\Roaming\MobaXterm"
+        New-Item -ItemType Directory -Force -Path $mobaDir | Out-Null
+        [System.IO.File]::WriteAllText("$mobaDir\MobaXterm.ini", $mobaIni, $utf8NoBom)
+    }
+} else {
+    Write-Host "[*] MobaXterm is not installed, skipping its saved sessions"
 }
 
 # --- Chromium bookmarks -------------------------------------------------------
@@ -305,6 +347,10 @@ foreach ($dir in $profileDirs) {
         Set-Content -Path "$deskDir\_SETUP-COMPLETE.txt" -Encoding ASCII -Value @"
 redStackPRO operator setup COMPLETE - $(Get-Date)
 All operator tools are installed and MobaXterm has its saved sessions.
+
+Installed:
+$($rspVersions.Keys | ForEach-Object { "  $_ $($rspVersions[$_])" } | Out-String)
+$(if ($rspMobaNote) { "NOTE: $rspMobaNote`n" })
 Full log: C:\Windows\Temp\operator-setup.log
 "@
     } else {
@@ -314,6 +360,8 @@ redStackPRO operator setup INCOMPLETE - $(Get-Date)
 These packages did not install after 3 attempts each:
   $($rspFailed -join ", ")
 
+Installed:
+$($rspVersions.Keys | ForEach-Object { "  $_ $($rspVersions[$_])" } | Out-String)
 The rest of the box is set up. This is usually a transient download failure
 (the chocolatey community feed rate limits cloud addresses, and some packages
 fetch their installer from the vendor's own site).
