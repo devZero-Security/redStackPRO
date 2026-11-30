@@ -23,7 +23,18 @@
 # and upload it to this box when Adaptix is actually needed.
 
 $ErrorActionPreference = 'Continue'
-Start-Transcript -Path "C:\Windows\Temp\operator-setup.log" -Append
+
+# The transcript lives where the OPERATOR can read it, not in C:\Windows\Temp.
+# This script runs as SYSTEM, so it could write anywhere, but the operator logs
+# in as a normal user: their account is a local administrator and UAC still
+# refuses a non-elevated session access to C:\Windows\Temp, so the log the
+# markers and the desktop shortcut point at was unreadable by the only person
+# who needs it. Found on a live range 2026-11-30. C:\redstackpro inherits the
+# root ACL, which grants Users read; the private key beside it keeps its own
+# restrictive ACL set below.
+$RspLogPath = "C:\redstackpro\operator-setup.log"
+New-Item -ItemType Directory -Force -Path "C:\redstackpro" | Out-Null
+Start-Transcript -Path $RspLogPath -Append
 
 Write-Host "===== redStackPRO operator setup started $(Get-Date) ====="
 
@@ -79,13 +90,13 @@ foreach ($dir in $profileDirs) {
 redStackPRO operator setup is STILL RUNNING - do not rely on this box yet.
 This file is replaced by _SETUP-COMPLETE.txt when provisioning finishes, or by
 _SETUP-INCOMPLETE.txt naming what failed if any of the kit did not install.
-Live log: C:\Windows\Temp\operator-setup.log  (or the "Setup Log" desktop shortcut)
+Live log: C:\redstackpro\operator-setup.log  (or the "Setup Log" desktop shortcut)
 "@
     try {
         $wshLog = New-Object -ComObject WScript.Shell
         $logLnk = $wshLog.CreateShortcut("$deskDir\Setup Log.lnk")
         $logLnk.TargetPath = "powershell.exe"
-        $logLnk.Arguments = "-NoExit -Command `"Get-Content 'C:\Windows\Temp\operator-setup.log' -Wait`""
+        $logLnk.Arguments = "-NoExit -Command `"Get-Content '$RspLogPath' -Wait`""
         $logLnk.IconLocation = "powershell.exe,0"
         $logLnk.Save()
     } catch {}
@@ -163,10 +174,12 @@ $rspFailed = @()
 # package fetches from the vendor's site and old release URLs get retired.
 $rspVersions = [ordered]@{}
 
-# MobaXterm major the hand-written MobaXterm.ini below was verified against, as
-# a bare number. EMPTY until a live deploy records one: a guessed value would
-# warn on every range and train people to ignore it. See issue #7.
-$RspMobaIniVerifiedFor = ''
+# MobaXterm major the hand-written MobaXterm.ini below was verified against.
+# Set from a live AWS range on 2026-11-30, where MobaXterm 26.6.0 installed and
+# the seeded sessions were present on the operator's first logon. Raise it only
+# after checking the sessions still load on the newer major, since that is the
+# whole thing this guards.
+$RspMobaIniVerifiedFor = '26'
 
 if (-not (Test-Path $choco)) {
     Write-Host "[!] chocolatey never installed, skipping the operator kit"
@@ -351,7 +364,7 @@ All operator tools are installed and MobaXterm has its saved sessions.
 Installed:
 $($rspVersions.Keys | ForEach-Object { "  $_ $($rspVersions[$_])" } | Out-String)
 $(if ($rspMobaNote) { "NOTE: $rspMobaNote`n" })
-Full log: C:\Windows\Temp\operator-setup.log
+Full log: $RspLogPath
 "@
     } else {
         Set-Content -Path "$deskDir\_SETUP-INCOMPLETE.txt" -Encoding ASCII -Value @"
@@ -370,7 +383,7 @@ Finish it by hand in an elevated PowerShell:
   choco install $($rspFailed -join ' ') -y --no-progress
 
 Or reboot: setup was not marked done, so it runs again at next boot.
-Full log: C:\Windows\Temp\operator-setup.log
+Full log: $RspLogPath
 "@
     }
 }

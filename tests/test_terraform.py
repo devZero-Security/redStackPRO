@@ -1931,19 +1931,25 @@ def test_mobaxterm_sessions_are_only_seeded_when_mobaxterm_installed():
     assert "MobaXterm is not installed, skipping its saved sessions" in text
 
 
-def test_the_mobaxterm_format_check_starts_disabled():
+def test_the_mobaxterm_format_check_names_a_verified_major():
     """The INI is hand-written with positional session fields, so a release that
     moves that format costs the saved sessions silently. The check compares the
-    installed major against a verified-good one, and that constant ships EMPTY on
-    purpose: a guessed value would warn on every range and teach people to ignore
-    the marker. It gets filled from the first live deploy that verifies sessions.
+    installed major against one that was actually verified on a live range, which
+    is the only way to know the seeded sessions load: MobaXterm 26.6.0 on AWS,
+    2026-11-30. A guessed value would warn on every range and teach people to
+    ignore the marker, so it must be a real major rather than a placeholder.
     """
+    import re
+
     text = _operator_setup_text()
 
-    assert "$RspMobaIniVerifiedFor = ''" in text, \
-        "the verified-against major must ship empty until a live deploy sets it"
-    # The comparison exists and is gated on the constant being set, so an empty
-    # one records the version without ever warning.
+    m = re.search(r"\$RspMobaIniVerifiedFor = '(\d*)'", text)
+    assert m, "the verified-against major must be declared"
+    assert m.group(1).isdigit(), \
+        "it must name a major that a live deploy verified, not an empty string"
+
+    # The comparison is still gated on the constant, so emptying it disables the
+    # warning rather than breaking the run.
     assert "if ($rspMobaVersion -and $RspMobaIniVerifiedFor) {" in text
     assert "$installedMajor -ne $RspMobaIniVerifiedFor" in text
 
@@ -1972,3 +1978,29 @@ def test_delivered_assets_are_pinned_to_lf():
     # them on checkout.
     binary = {r[0] for r in rules if "binary" in r}
     assert "*.png" in binary
+
+
+def test_the_setup_transcript_is_readable_by_the_operator():
+    r"""The transcript was written to C:\Windows\Temp, which the markers and the
+    desktop shortcut both point at. The script runs as SYSTEM so it could write
+    there, but the operator logs in as a normal user, and UAC refuses a
+    non-elevated session access to that folder even though the account is a local
+    administrator. On a live range the operator could not open the log the box
+    told them to read, and the INCOMPLETE marker's advice was unusable for
+    exactly the person it was written for. Found 2026-11-30.
+    """
+    text = _operator_setup_text()
+
+    assert r'$RspLogPath = "C:\redstackpro\operator-setup.log"' in text
+    assert "Start-Transcript -Path $RspLogPath" in text
+    # The markers and the shortcut must follow the variable, never a second copy
+    # of the path that can drift away from it.
+    assert text.count("Full log: $RspLogPath") == 2
+    assert "Get-Content '$RspLogPath' -Wait" in text
+    # And nothing may still send the operator to the unreadable folder.
+    body = text.split("$ErrorActionPreference", 1)[1]
+    sends_user_there = [
+        ln for ln in body.splitlines()
+        if r"C:\Windows\Temp" in ln and not ln.lstrip().startswith("#")
+    ]
+    assert not sends_user_there, sends_user_there
