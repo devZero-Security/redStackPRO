@@ -382,7 +382,8 @@ fetch their installer from the vendor's own site).
 Finish it by hand in an elevated PowerShell:
   choco install $($rspFailed -join ' ') -y --no-progress
 
-Or reboot: setup was not marked done, so it runs again at next boot.
+Run that by hand. Do not count on a reboot to redo it: on a live range a reboot
+did not re-run the kit, and why is still open (see issue #17).
 Full log: $RspLogPath
 "@
     }
@@ -403,12 +404,17 @@ missing: $($rspFailed -join ' ')
 installed: $(($rspVersions.Keys | ForEach-Object { "$_=$($rspVersions[$_])" }) -join ' ')
 "@
     for ($try = 1; $try -le 3; $try++) {
-        $rspReport | & ssh -i $RspKeyPath -o StrictHostKeyChecking=no `
+        # Keep ssh's own words. Piping them to Out-Null, as this did, left
+        # "did not land" as the only evidence, which says a report failed and
+        # nothing about why. A live range failed all three attempts with the key
+        # authorized, sshd up, the folder present and the firewall open, and the
+        # reason was unrecoverable because it had been discarded.
+        $rspOut = ($rspReport | & ssh -i $RspKeyPath -o StrictHostKeyChecking=no `
             -o UserKnownHostsFile=NUL -o ConnectTimeout=10 -o BatchMode=yes `
             "$operator@guac" `
-            "mkdir -p /opt/redstackpro/status && cat > /opt/redstackpro/status/$env:COMPUTERNAME" 2>&1 | Out-Null
+            "mkdir -p /opt/redstackpro/status && cat > /opt/redstackpro/status/$env:COMPUTERNAME" 2>&1)
         if ($LASTEXITCODE -eq 0) { Write-Host "[+] result reported to the jumpbox"; break }
-        Write-Host "[*] jumpbox report attempt $try did not land"
+        Write-Host "[*] jumpbox report attempt $try did not land: $($rspOut -join ' ')"
         Start-Sleep -Seconds (15 * $try)
     }
 } else {
