@@ -1,0 +1,25 @@
+# Line endings.
+#
+# Everything in this repo is stored LF, and the asset tree is delivered verbatim
+# to the hosts a range builds: playbooks and templates that run on Linux, boot
+# scripts embedded in cloud user_data, shell scripts the operator runs. Those
+# have to stay LF in the working tree too, not just in the index.
+#
+# Without this, a clone on Windows with core.autocrlf=true (the default from Git
+# for Windows) checks them out as CRLF. That breaks the no-carriage-return guard
+# on operator_setup.ps1, which asserts the delivered script holds no \r at all
+# after a stray CR inside a Windows path once silently cost every MobaXterm
+# session its key, and it ships CRLF into scripts that run on Linux hosts.
+#
+# Nothing here renormalises anything: every text file in this repo is already LF
+# in the index, so this pins the status quo rather than rewriting it.
+src/redstackpro/assets/** text eol=lf
+*.sh                      text eol=lf
+*.ps1                     text eol=lf
+*.tftpl                   text eol=lf
+*.j2                      text eol=lf
+
+# Images are binary and must never see line-ending conversion.
+*.png binary
+*.jpg binary
+*.ico binary

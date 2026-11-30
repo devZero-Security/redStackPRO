@@ -1946,3 +1946,29 @@ def test_the_mobaxterm_format_check_starts_disabled():
     # one records the version without ever warning.
     assert "if ($rspMobaVersion -and $RspMobaIniVerifiedFor) {" in text
     assert "$installedMajor -ne $RspMobaIniVerifiedFor" in text
+
+
+def test_delivered_assets_are_pinned_to_lf():
+    """operator_setup.ps1 carries a byte check that it holds no carriage return,
+    because a stray CR inside a Windows path once cost every MobaXterm session
+    its key. That check only holds if the file is LF in the WORKING TREE, and a
+    clone on Windows with core.autocrlf=true (Git for Windows' default) would
+    otherwise check it out as CRLF and fail, on a repo that is green in CI.
+
+    The same applies to everything else under assets, which is delivered verbatim
+    to the hosts a range builds, including playbooks that run on Linux.
+    """
+    attrs = (ROOT / ".gitattributes").read_text(encoding="utf-8")
+    rules = [ln.split() for ln in attrs.splitlines()
+             if ln.strip() and not ln.startswith("#")]
+    pinned = {r[0] for r in rules if "eol=lf" in r}
+
+    assert "src/redstackpro/assets/**" in pinned, \
+        "the delivered asset tree must be pinned to LF"
+    for pattern in ("*.sh", "*.ps1", "*.tftpl"):
+        assert pattern in pinned, "%s must be pinned to LF" % pattern
+
+    # And images must never be treated as text, or the pin above would corrupt
+    # them on checkout.
+    binary = {r[0] for r in rules if "binary" in r}
+    assert "*.png" in binary
