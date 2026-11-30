@@ -77,7 +77,8 @@ foreach ($dir in $profileDirs) {
     New-Item -ItemType Directory -Force -Path $deskDir | Out-Null
     Set-Content -Path "$deskDir\_SETUP-IN-PROGRESS.txt" -Encoding ASCII -Value @"
 redStackPRO operator setup is STILL RUNNING - do not rely on this box yet.
-This file is replaced by _SETUP-COMPLETE.txt when provisioning finishes.
+This file is replaced by _SETUP-COMPLETE.txt when provisioning finishes, or by
+_SETUP-INCOMPLETE.txt naming what failed if any of the kit did not install.
 Live log: C:\Windows\Temp\operator-setup.log  (or the "Setup Log" desktop shortcut)
 "@
     try {
@@ -124,15 +125,65 @@ Set-ItemProperty -Path $UserKey  -Name "IsInstalled" -Value 0 -Force -ErrorActio
 
 # Chocolatey, then the operator kit. MobaXterm first: it is the operator's SSH
 # client to every box in the range, and it gets its saved sessions below.
+#
+# Every step here RETRIES and is VERIFIED, because the installs run over the
+# public internet from a cloud egress address and fail transiently: the
+# community feed rate limits a shared NAT IP with a 429, and the MobaXterm
+# package fetches its installer from mobatek.net, which breaks whenever they cut
+# a release and retire the old URL. This loop used to be a bare `choco install`
+# with no exit-code check under $ErrorActionPreference = 'Continue', so a failed
+# package was SILENT: the box went on to write _SETUP-COMPLETE.txt and the boot
+# wrapper marked setup done, which also suppressed the retry on the next boot.
+# A user found MobaXterm missing on a box that reported success. Reported
+# 2026-11-30.
 [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.ServicePointManager]::SecurityProtocol -bor 3072
 $env:chocolateyUseWindowsCompression = 'true'
-Invoke-Expression ((New-Object System.Net.WebClient).DownloadString('https://community.chocolatey.org/install.ps1'))
-$env:PATH = [System.Environment]::GetEnvironmentVariable("PATH", "Machine") + ";" + [System.Environment]::GetEnvironmentVariable("PATH", "User")
 $choco = "$env:ProgramData\chocolatey\bin\choco.exe"
 
-foreach ($pkg in @('mobaxterm', '7zip', 'chromium', 'vscode', 'git')) {
-    Write-Host "[*] choco install $pkg"
-    & $choco install $pkg -y --no-progress
+# The bootstrap is a download too, so it gets the same treatment. Without
+# choco.exe nothing below can work, and the old code did not look.
+for ($try = 1; $try -le 3 -and -not (Test-Path $choco); $try++) {
+    Write-Host "[*] chocolatey bootstrap, attempt $try"
+    try {
+        Invoke-Expression ((New-Object System.Net.WebClient).DownloadString(
+            'https://community.chocolatey.org/install.ps1'))
+    } catch {
+        Write-Host "[!] chocolatey bootstrap attempt $try failed: $_"
+    }
+    if (-not (Test-Path $choco)) { Start-Sleep -Seconds (20 * $try) }
+}
+$env:PATH = [System.Environment]::GetEnvironmentVariable("PATH", "Machine") + ";" + [System.Environment]::GetEnvironmentVariable("PATH", "User")
+
+# Collected so the markers at the end can tell the truth and the script can exit
+# non-zero, which is what lets the boot wrapper withhold its done marker.
+$rspFailed = @()
+
+if (-not (Test-Path $choco)) {
+    Write-Host "[!] chocolatey never installed, skipping the operator kit"
+    $rspFailed = @('chocolatey', 'mobaxterm', '7zip', 'chromium', 'vscode', 'git')
+} else {
+    foreach ($pkg in @('mobaxterm', '7zip', 'chromium', 'vscode', 'git')) {
+        # Presence is read from the package library rather than `choco list`,
+        # whose arguments moved between choco 1.x and 2.x. lib\<id> is created
+        # for every installed package on both.
+        $pkgDir = "$env:ProgramData\chocolatey\lib\$pkg"
+        for ($try = 1; $try -le 3; $try++) {
+            if (Test-Path $pkgDir) { break }
+            Write-Host "[*] choco install $pkg (attempt $try)"
+            & $choco install $pkg -y --no-progress
+            # 1641 and 3010 are chocolatey's reboot codes, not failures.
+            if ($LASTEXITCODE -notin 0, 1641, 3010) {
+                Write-Host "[!] $pkg exited $LASTEXITCODE on attempt $try"
+            }
+            if (-not (Test-Path $pkgDir)) { Start-Sleep -Seconds (20 * $try) }
+        }
+        if (Test-Path $pkgDir) {
+            Write-Host "[+] $pkg installed"
+        } else {
+            Write-Host "[!] $pkg FAILED after 3 attempts"
+            $rspFailed += $pkg
+        }
+    }
 }
 
 # --- MobaXterm saved sessions -------------------------------------------------
@@ -240,15 +291,47 @@ foreach ($dir in $profileDirs) {
 # is created for it and is already a Defender exclusion.
 New-Item -ItemType Directory -Force -Path "C:\Tools" | Out-Null
 
-# Done markers, one per seeded profile.
+# Done markers, one per seeded profile. COMPLETE is written only when the kit is
+# actually there; otherwise the desktop says what is missing and how to finish,
+# and the script exits non-zero so the boot wrapper leaves its done marker off
+# and the next boot retries. A marker that lies is worse than no marker: it sends
+# the operator looking for their own mistake.
 foreach ($dir in $profileDirs) {
     $deskDir = "$dir\Desktop"
     Remove-Item "$deskDir\_SETUP-IN-PROGRESS.txt" -Force -ErrorAction SilentlyContinue
-    Set-Content -Path "$deskDir\_SETUP-COMPLETE.txt" -Encoding ASCII -Value @"
+    Remove-Item "$deskDir\_SETUP-INCOMPLETE.txt" -Force -ErrorAction SilentlyContinue
+    Remove-Item "$deskDir\_SETUP-COMPLETE.txt" -Force -ErrorAction SilentlyContinue
+    if ($rspFailed.Count -eq 0) {
+        Set-Content -Path "$deskDir\_SETUP-COMPLETE.txt" -Encoding ASCII -Value @"
 redStackPRO operator setup COMPLETE - $(Get-Date)
 All operator tools are installed and MobaXterm has its saved sessions.
 Full log: C:\Windows\Temp\operator-setup.log
 "@
+    } else {
+        Set-Content -Path "$deskDir\_SETUP-INCOMPLETE.txt" -Encoding ASCII -Value @"
+redStackPRO operator setup INCOMPLETE - $(Get-Date)
+
+These packages did not install after 3 attempts each:
+  $($rspFailed -join ", ")
+
+The rest of the box is set up. This is usually a transient download failure
+(the chocolatey community feed rate limits cloud addresses, and some packages
+fetch their installer from the vendor's own site).
+
+Finish it by hand in an elevated PowerShell:
+  choco install $($rspFailed -join ' ') -y --no-progress
+
+Or reboot: setup was not marked done, so it runs again at next boot.
+Full log: C:\Windows\Temp\operator-setup.log
+"@
+    }
 }
-Write-Host "===== redStackPRO operator setup completed $(Get-Date) ====="
-Stop-Transcript
+if ($rspFailed.Count -eq 0) {
+    Write-Host "===== redStackPRO operator setup completed $(Get-Date) ====="
+    Stop-Transcript
+    exit 0
+} else {
+    Write-Host "===== redStackPRO operator setup INCOMPLETE $(Get-Date): $($rspFailed -join ', ') ====="
+    Stop-Transcript
+    exit 1
+}

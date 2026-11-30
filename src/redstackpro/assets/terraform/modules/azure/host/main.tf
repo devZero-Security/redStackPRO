@@ -222,8 +222,16 @@ resource "azurerm_virtual_machine_extension" "operator_setup" {
   # here: only the small per-host values (operator name, hosts file, ssh key) are, and
   # the command reads the script from where the agent decoded custom_data. This keeps
   # the command line under the Windows limit the inlined script used to exceed.
+  #
+  # The trailing `exit 0` is deliberate. operator_setup.ps1 exits non-zero when a
+  # package in the operator kit failed all of its retries, and a non-zero
+  # commandToExecute fails the extension, which fails terraform apply. A transient
+  # chocolatey download must not take a whole range down: the box reports what is
+  # missing on its desktop (_SETUP-INCOMPLETE.txt) and in the transcript instead.
+  # Azure runs this extension once, so unlike AWS and GCP there is no next-boot
+  # retry being preserved here.
   settings = jsonencode({
-    commandToExecute = "powershell -ExecutionPolicy Bypass -Command \"$env:RSP_OPERATOR='${var.operator_username}'; $env:RSP_HOSTS=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${base64encode(var.operator_hosts)}')); $env:RSP_SSH_KEY=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${base64encode(var.operator_ssh_key)}')); Copy-Item 'C:\\\\AzureData\\\\CustomData.bin' 'C:\\\\redstackpro-operator-setup.ps1'; powershell -ExecutionPolicy Bypass -File C:\\\\redstackpro-operator-setup.ps1\""
+    commandToExecute = "powershell -ExecutionPolicy Bypass -Command \"$env:RSP_OPERATOR='${var.operator_username}'; $env:RSP_HOSTS=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${base64encode(var.operator_hosts)}')); $env:RSP_SSH_KEY=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${base64encode(var.operator_ssh_key)}')); Copy-Item 'C:\\\\AzureData\\\\CustomData.bin' 'C:\\\\redstackpro-operator-setup.ps1'; powershell -ExecutionPolicy Bypass -File C:\\\\redstackpro-operator-setup.ps1; exit 0\""
   })
 }
 

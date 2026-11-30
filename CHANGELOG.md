@@ -3,6 +3,27 @@
 All notable changes to redStackPRO are recorded here. The project uses semantic
 versioning, and dates are UTC.
 
+## [Unreleased]
+
+### Fixed
+
+- The Windows operator box no longer reports a successful setup when part of its
+  operator kit failed to install. The kit (MobaXterm, 7zip, Chromium, VS Code,
+  Git) installs from Chocolatey at first boot, and the install loop checked
+  nothing: a failed package was silent, the desktop still said
+  `_SETUP-COMPLETE.txt`, and the boot wrapper still wrote its done marker, which
+  stopped the next boot from retrying. A user deployed an offense range and found
+  MobaXterm missing on a box that reported success. Each package now installs
+  with up to three attempts and a growing wait, its presence is verified in the
+  Chocolatey package library afterwards, and Chocolatey's own bootstrap is
+  retried and checked the same way. When something still does not install, the
+  desktop gets `_SETUP-INCOMPLETE.txt` naming the missing packages and the exact
+  command that finishes the job, and the setup script exits non-zero so AWS and
+  GCP leave the done marker off and retry on the next boot. On Azure, where the
+  kit runs as a CustomScript extension whose exit code is the extension's result,
+  the command deliberately exits zero so a transient download failure reports on
+  the desktop instead of failing `terraform apply` for the whole range.
+
 ## [0.10.0] (2026-11-05)
 
 ### Added

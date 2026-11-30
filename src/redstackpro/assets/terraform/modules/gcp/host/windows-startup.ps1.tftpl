@@ -85,7 +85,15 @@ ${operator_ssh_key}
             -Uri "http://metadata.google.internal/computeMetadata/v1/instance/attributes/operator-setup-ps1"
         Set-Content -Path $rspScript -Value $rspSrc -Encoding UTF8
         & powershell.exe -ExecutionPolicy Bypass -File $rspScript
-        New-Item -ItemType File -Path $rspDone -Force | Out-Null
+        # Only mark it done when the kit actually installed. operator_setup.ps1
+        # exits non-zero when a package failed all its retries, and the startup
+        # script runs on every boot, so leaving the marker off is what turns a
+        # reboot into a retry.
+        if ($LASTEXITCODE -eq 0) {
+            New-Item -ItemType File -Path $rspDone -Force | Out-Null
+        } else {
+            Write-Host "operator setup incomplete (exit $LASTEXITCODE), will retry on next boot"
+        }
     } catch {
         Write-Host "operator setup failed: $_"
     }

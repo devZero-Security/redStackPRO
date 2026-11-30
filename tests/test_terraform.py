@@ -1789,3 +1789,101 @@ def test_every_instance_carries_its_deployments_random_id(redstack, provider):
     assert {body.get("deploy_id") for body in hosts.values()} == {"${random_id.deploy.hex}"}
     main = ROOT / ("src/redstackpro/assets/terraform/modules/%s/host/main.tf" % provider)
     assert "redstackpro_deploy = var.deploy_id" in main.read_text(encoding="utf-8")
+
+
+def _operator_setup_text():
+    return (ROOT / "src/redstackpro/assets/terraform/scripts"
+            / "operator_setup.ps1").read_text(encoding="utf-8")
+
+
+def test_the_operator_kit_install_checks_every_package_and_retries():
+    """The kit loop used to be a bare `choco install` with no exit-code check,
+    under $ErrorActionPreference = 'Continue'. A failed package was silent, and
+    the box went on to report success. A user deployed an offense range and
+    found MobaXterm missing on an operator box whose desktop said COMPLETE
+    (reported 2026-11-30).
+
+    The installs run over the public internet from a cloud egress address, so
+    they fail transiently: the community feed rate limits a shared NAT IP, and
+    the MobaXterm package fetches its installer from the vendor's own site,
+    which breaks whenever they retire an old release URL. Transient means
+    retryable, so a single attempt was never enough either.
+    """
+    text = _operator_setup_text()
+
+    # The bootstrap is a download too, and nothing below works without it.
+    assert "chocolatey bootstrap, attempt" in text
+    assert "-not (Test-Path $choco)" in text
+
+    # Exit codes are read, with chocolatey's two reboot codes treated as success
+    # rather than failure.
+    assert "$LASTEXITCODE -notin 0, 1641, 3010" in text
+
+    # Presence is verified from the package library, not from `choco list`,
+    # whose arguments differ between choco 1.x and 2.x.
+    assert r'$pkgDir = "$env:ProgramData\chocolatey\lib\$pkg"' in text
+    assert "if (Test-Path $pkgDir) { break }" in text
+
+    # Three attempts with a growing wait, and failures collected rather than
+    # dropped on the floor.
+    assert "for ($try = 1; $try -le 3; $try++)" in text
+    assert "Start-Sleep -Seconds (20 * $try)" in text
+    assert "$rspFailed += $pkg" in text
+
+
+def test_the_operator_setup_markers_do_not_claim_a_kit_that_is_missing():
+    """_SETUP-COMPLETE.txt was written unconditionally, so the one signal an
+    operator has when they RDP in was the signal most likely to be wrong. It is
+    now conditional, a failure names what is missing and how to finish it, and
+    the script exits non-zero so the boot wrapper can withhold its done marker.
+    """
+    text = _operator_setup_text()
+
+    assert "if ($rspFailed.Count -eq 0) {" in text
+    assert "_SETUP-INCOMPLETE.txt" in text
+    # The failure marker names the packages and gives the command that fixes it.
+    assert "$($rspFailed -join \", \")" in text
+    assert "choco install $($rspFailed -join ' ') -y --no-progress" in text
+    # A stale COMPLETE from an earlier boot must not survive a later failure.
+    assert r'Remove-Item "$deskDir\_SETUP-COMPLETE.txt"' in text
+    # And the exit code the wrappers key off.
+    assert "exit 1" in text
+
+
+@pytest.mark.parametrize("wrapper", [
+    "modules/aws/host/windows-setup.ps1.tftpl",
+    "modules/gcp/host/windows-startup.ps1.tftpl",
+])
+def test_the_boot_wrapper_withholds_the_done_marker_when_the_kit_failed(wrapper):
+    """AWS <persist> and the GCP startup script both rerun on every boot, and
+    the operator-setup.done marker is what short-circuits them. Writing it
+    unconditionally meant a reboot could never repair a half-installed kit,
+    which is why the user's box stayed broken until a full rebuild.
+    """
+    text = (ROOT / "src/redstackpro/assets/terraform" / wrapper).read_text(
+        encoding="utf-8")
+
+    run = text.index("-File $rspScript")
+    mark = text.index("New-Item -ItemType File -Path $rspDone")
+    guard = text.index("if ($LASTEXITCODE -eq 0) {")
+    assert run < guard < mark, "the done marker must sit behind the exit check"
+    assert "will retry on next boot" in text
+
+
+def test_the_azure_operator_extension_survives_a_failed_kit():
+    """Azure runs the kit as a CustomScript extension, where the command's exit
+    code is the extension's result and a failed extension fails terraform apply.
+    Now that operator_setup.ps1 exits non-zero on a missing package, the Azure
+    command has to swallow it: a transient chocolatey download must not take a
+    whole range down. The box still reports the gap on its desktop.
+
+    Azure runs the extension once, so no next-boot retry is being given up.
+    """
+    text = (ROOT / "src/redstackpro/assets/terraform/modules/azure/host"
+            / "main.tf").read_text(encoding="utf-8")
+
+    command = [line for line in text.splitlines()
+               if "redstackpro-operator-setup.ps1" in line
+               and "commandToExecute" in line]
+    assert len(command) == 1, "expected one operator setup commandToExecute"
+    assert command[0].rstrip().endswith("; exit 0\\\"\""), command[0][-60:]
