@@ -1,10 +1,12 @@
 <powershell>
-# redStackPRO Windows operator, self-provisioned at boot. It creates the
-# operator account, sets the shared lab password, and enables RDP, so the box is
-# reachable from Guacamole with no WinRM push and no jumpbox VPN. This is the
-# low-touch path: every box comes up ready without the configuration layer having
-# to reach into it. The password is generated at apply and lives only in your
-# state and on this box, never in the export. See 0001.
+# redStackPRO Windows operator, self-provisioned at boot: operator account,
+# shared lab password, RDP. The low-touch path, so the box is reachable from
+# Guacamole with no WinRM push and no jumpbox VPN. The password is generated at
+# apply and lives only in your state and on this box, never the export. See 0001.
+#
+# THIS FILE IS EMBEDDED RAW IN user_data, which AWS caps at 16384 bytes, and the
+# cap is nearly reached. Every character here costs a full byte, where one in the
+# gzipped payload below costs about half. Keep it terse.
 $ErrorActionPreference = "Stop"
 
 $user = "${operator_username}"
@@ -34,13 +36,11 @@ Set-Service -Name TermService -StartupType Automatic
 Start-Service -Name TermService
 
 %{ if enable_winrm ~}
-# A range host is provisioned over WinRM (psrp), so the boot script sets the
-# built-in Administrator password to the shared lab password and stands up an
-# HTTPS listener. Ansible connects as Administrator; once the forest root is
-# promoted this local account becomes the domain Administrator with the same
-# password, so the connection survives the promotion. The range is an isolated
-# subnet, so the listener is self signed and the control node does not validate
-# it.
+# A range host is provisioned over WinRM (psrp). Ansible connects as
+# Administrator on the shared lab password; once the forest root is promoted that
+# local account becomes the domain Administrator with the same password, so the
+# connection survives promotion. Isolated subnet, so the listener is self signed
+# and the control node does not validate it.
 Set-LocalUser -Name "Administrator" -Password $pass
 Enable-LocalUser -Name "Administrator"
 
@@ -64,20 +64,13 @@ if (-not (Get-NetFirewallRule -Name "redstackpro-winrm-https" -ErrorAction Silen
 
 %{ if operator_setup ~}
 # The offense Windows operator has no WinRM and is never provisioned by Ansible,
-# so its operator kit (MobaXterm, browser, tools) and its hosts file ride this
-# boot script. operator_setup.ps1 is embedded encoded -- the script uses
-# PowerShell here-strings of its own, so encoding is what lets it ride inside
-# user_data without breaking either terraform templating or the outer script --
-# and run once, guarded by a marker so <persist> does not reinstall on reboot.
-# RSP_HOSTS names the range hosts so MobaXterm sessions and bookmarks resolve.
+# so its operator kit and hosts file ride this boot script. operator_setup.ps1 is
+# encoded because it carries PowerShell here-strings of its own, which would
+# otherwise break terraform templating or the outer script, and runs once behind
+# a marker so <persist> does not reinstall it on reboot.
 #
-# GZIPPED, not plain base64, and that matters on AWS specifically:
-# user_data is capped at 16384 bytes. Plain base64 of the setup script is 13808
-# of them, which plus this wrapper is ~18.6KB and fails apply outright with
-# "expected length of user_data to be in the range (0 - 16384)". base64gzip
-# brings the payload to ~5.3KB and the whole thing to ~10KB. GCP carries the
-# same script in a metadata key with a 256KB budget and needs no such trick, so
-# this compression is an AWS-local concern.
+# GZIPPED, not plain base64: plain would overflow the 16384 cap on its own.
+# GCP carries the same script in a 256KB metadata key, so this is AWS-local.
 # See operator_setup.ps1.
 $rspDone = "C:\Windows\Temp\operator-setup.done"
 if (-not (Test-Path $rspDone)) {
