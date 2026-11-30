@@ -43,6 +43,25 @@
   ansible.builtin.include_tasks: foothold.yml
   when: redstackpro_jumpbox_foothold_users | default([]) | length > 0
 
+# Where hosts that Ansible cannot reach report what happened to them. The
+# offense Windows operator has no WinRM and self-provisions at boot, so this is
+# the only way anything outside it learns whether its kit installed; verify.py
+# reads it. Owned by the platform account because that is the account the
+# reporting host authenticates as.
+#
+# /opt/redstackpro itself is root-owned 0755, so without this the reporting host
+# cannot create the directory and its report is lost. Found on a live AWS range
+# 2026-11-30, where the report failed silently three times and the deploy looked
+# perfectly healthy. See issue #10.
+- name: Create the status folder hosts report into
+  ansible.builtin.file:
+    path: /opt/redstackpro/status
+    state: directory
+    owner: "{{ ansible_user }}"
+    group: "{{ ansible_user }}"
+    mode: "0755"
+  become: true
+
 # The operator works FROM this box in a range, so the toolchain lands before the
 # services: a solution step should never be the thing that discovers a missing
 # tool. Opens no ports. See toolkit.yml for why each tool gets its own venv.
