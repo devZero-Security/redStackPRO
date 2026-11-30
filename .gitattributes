@@ -19,6 +19,13 @@ src/redstackpro/assets/** text eol=lf
 *.tftpl                   text eol=lf
 *.j2                      text eol=lf
 
+# The image is built locally on Windows as well as in CI. BuildKit strips the CR
+# before a line continuation so a CRLF Dockerfile still builds, but a stray CR
+# inside a RUN body reaches the container instead, and this file is only ever
+# CRLF because core.autocrlf rewrote it on checkout.
+Dockerfile                text eol=lf
+.dockerignore             text eol=lf
+
 # Images are binary and must never see line-ending conversion.
 *.png binary
 *.jpg binary
