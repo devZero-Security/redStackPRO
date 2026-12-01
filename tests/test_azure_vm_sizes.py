@@ -87,12 +87,19 @@ def test_tfvars_ships_a_commented_example_of_every_role_with_its_default(redstac
     assert read_tfvars(tmp_path / "deploy.tfvars")["vm_sizes"] == listed
 
 
-def test_gcp_and_aws_are_untouched(redstack):
+def test_gcp_and_aws_do_not_get_azures_vm_sizes(redstack):
+    """vm_sizes is an Azure answer to an Azure problem: a subscription that may
+    not use a size. The other backends pick instance types directly."""
     for provider in ("gcp", "aws"):
         out = generate(redstack, provider=provider)
         assert "vm_sizes" not in out["terraform/main.tf"]
         assert "vm_sizes" not in out["terraform/variables.tf"]
-        assert "terraform/preflight.json" not in out
+    # gcp has no preflight yet; aws has its own, and it is not azure's
+    assert "terraform/preflight.json" not in generate(redstack, provider="gcp")
+    aws_manifest = json.loads(
+        generate(redstack, provider="aws")["terraform/preflight.json"])
+    assert aws_manifest["provider"] == "aws"
+    assert "vm_sizes" not in aws_manifest
 
 
 @pytest.mark.skipif(shutil.which("terraform") is None, reason="terraform not on PATH")

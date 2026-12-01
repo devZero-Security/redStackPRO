@@ -1758,12 +1758,13 @@ JUMP_IP = "198.51.100.159"
 
 @pytest.mark.parametrize("provider", ["gcp", "aws", "azure"])
 def test_phases_are_numbered_against_the_count_the_script_prints(provider):
-    """N in [n/N] is baked in, and a phase only Azure has must not leave the
-    others counting to a number they never reach."""
+    """N in [n/N] is baked in, so a provider that has a preflight phase must not
+    leave one that does not counting to a number it never reaches."""
     script = generate_deploy_script(example("redstack.json"), Registry(), provider=provider)
     called = re.findall(r'^phase "([^"]+)"$', _code(script, local_only=True), re.M)
     assert called == list(phase_titles(provider))
-    assert len(called) == (8 if provider == "azure" else 7)
+    # azure and aws each run a cloud preflight before apply; gcp does not yet
+    assert len(called) == (8 if provider in ("azure", "aws") else 7)
     assert "\nRSP_PHASES=%d\n" % len(called) in script
 
 

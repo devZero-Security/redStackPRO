@@ -897,6 +897,12 @@ def compile_topology(document, registry=None, provider="gcp", region=None):
     if provider == "azure":
         files["azure_preflight.py"] = (
             ASSETS.parent / "tools" / "azure_preflight.py").read_text(encoding="utf-8")
+    # The same idea for AWS: Elastic IPs, vCPUs and the auto-stop IAM
+    # actions, all read only. A no that arrives mid apply leaves a half
+    # built range with a NAT gateway already billing.
+    if provider == "aws":
+        files["aws_preflight.py"] = (
+            ASSETS.parent / "tools" / "aws_preflight.py").read_text(encoding="utf-8")
     # The one-command deploy: apply Terraform, then provision from the jumpbox
     # (the managed hosts are on a private subnet only it can reach). Emitted only
     # when the topology has a jumpbox to stage through. Provider-aware: a GCP export

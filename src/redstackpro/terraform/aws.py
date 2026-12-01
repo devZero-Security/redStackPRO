@@ -12,6 +12,8 @@ Three senders to one collector is one rule on GCP and three here.
 That is the provider abstraction leaking, and this is where it leaks.
 """
 
+import json
+
 from .plan import (  # noqa: F401  GenerationError re-exported
     GenerationError, align, operator_hosts_hcl,
     operator_source_ranges_check, time_provider)
@@ -131,7 +133,41 @@ def files(plan):
         "terraform/terraform.tfvars": _tfvars(plan),
         "terraform/main.tf": _main(plan),
         "terraform/firewall.tf": _firewall(plan),
+        "terraform/preflight.json": _preflight_manifest(plan),
     }
+
+
+# The aws/host module's own default, used when DEFAULT_MACHINE names no
+# size for a role. Kept beside the manifest so what it reports is what
+# apply will really launch.
+MODULE_DEFAULT_MACHINE = "t3.medium"
+
+
+def _preflight_manifest(plan):
+    """What aws_preflight.py checks the account against.
+
+    Elastic IPs are the limit a range meets first and the easiest to miss,
+    because a NAT gateway holds one as well as every public host: a two
+    network offense range spends five of the default five before anyone
+    counts. Built from the same calls _main uses, so the count cannot
+    drift from what the apply creates."""
+    hosts = [{"name": plan.tag(n["id"]), "role": n["kind"],
+              "public_ip": plan.takes_public_address(n),
+              "instance_type": DEFAULT_MACHINE.get(
+                  n["kind"], MODULE_DEFAULT_MACHINE)}
+             for n in sorted(plan.hosts(), key=lambda n: plan.tag(n["id"]))]
+    return json.dumps({
+        "provider": "aws",
+        "default_region": plan.region,
+        "hosts": hosts,
+        # one per NAT gateway, which is one per network that needs egress
+        # for its private hosts
+        "nat_ips": sum(1 for n in plan.networks()
+                       if plan.needs_nat(n["id"])),
+        # the auto-stop schedule is an EventBridge Scheduler schedule and an
+        # IAM role, which AmazonEC2FullAccess does not cover
+        "auto_stop": bool(plan.auto_stop),
+    }, indent=2) + "\n"
 
 
 # ---------------------------------------------------------------- static parts

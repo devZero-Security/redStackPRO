@@ -70,8 +70,11 @@ def test_generates_expected_paths(redstack):
 
 
 def test_all_output_is_parseable_hcl(redstack):
-    for text in files(redstack).values():
-        parse(text)
+    # .tf only: a backend may also emit JSON beside the HCL (the preflight
+    # manifest), and that is not HCL and is not meant to be.
+    for name, text in files(redstack).items():
+        if name.endswith(".tf"):
+            parse(text)
 
 
 def test_terraform_fails_the_apply_when_operator_source_ranges_is_wide_open(redstack):
@@ -720,8 +723,9 @@ def aws_rules(topology):
 
 
 def test_aws_output_is_parseable_hcl(redstack):
-    for text in aws(redstack).values():
-        parse(text)
+    for name, text in aws(redstack).items():
+        if name.endswith(".tf"):
+            parse(text)
 
 
 def test_aws_makes_one_module_per_node(redstack):

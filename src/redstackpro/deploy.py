@@ -164,7 +164,8 @@ PHASES = (
 
 def phase_titles(provider):
     """The phase titles a deploy.sh for this provider prints, in order."""
-    return ((PREFLIGHT_PHASE,) if provider == "azure" else ()) + PHASES
+    return ((PREFLIGHT_PHASE,)
+            if provider in ("azure", "aws") else ()) + PHASES
 
 
 # Shown in the title box. The region comes from deploy.tfvars at run time, so the
@@ -685,6 +686,22 @@ fi
 '''
 
 
+# AWS accounts differ in Elastic IP and vCPU headroom, and the auto-stop
+# schedule needs IAM actions EC2 access does not grant. Without this the
+# answer arrives mid apply, with a NAT gateway already running. After init,
+# so the check sees the same instance types terraform will launch.
+_AWS_PREFLIGHT = 'phase "' + PREFLIGHT_PHASE + '"\n' + _INIT + r'''if RSP_OUT="$("$PY" aws_preflight.py . --brief 2>&1 | tr -d '\r')"; then
+  printf '%s\n' "$RSP_OUT" | grep -v '^summary: ' | indent || true
+  ok "$(printf '%s\n' "$RSP_OUT" | sed -n 's/^summary: //p' | tail -1)"
+else
+  printf '%s\n' "$RSP_OUT" | indent
+  RSP_REASON="$(printf '%s\n' "$RSP_OUT" | sed -n 's/^FAIL: //p' | head -1)"
+  RSP_REASON="${RSP_REASON:-the aws preflight stopped the deploy; nothing was created}"
+  exit 1
+fi
+'''
+
+
 def _rules(text):
     """Fill the rule, dot leader and width tokens deploy.sh and run.sh share."""
     return (text.replace("@@RULE@@", RULE).replace("@@THIN@@", THIN)
@@ -852,8 +869,11 @@ def generate_deploy_script(topology, registry=None, provider=None):
             ("@@FIND_PYTHON@@", _FIND_PYTHON_DEPLOY),
             ("@@CLOUD_PREFLIGHT@@", cloud_preflight),
             ("@@TFVARS_PREFLIGHT@@", _TFVARS_PREFLIGHT.get(provider, "")),
-            ("@@AZURE_PREFLIGHT@@", _AZURE_PREFLIGHT if provider == "azure" else ""),
-            ("@@INIT@@", "" if provider == "azure" else _INIT),
+            ("@@AZURE_PREFLIGHT@@",
+             _AZURE_PREFLIGHT if provider == "azure"
+             else _AWS_PREFLIGHT if provider == "aws" else ""),
+            ("@@INIT@@", ""
+             if provider in ("azure", "aws") else _INIT),
             ("@@DNS_ACTIONS@@", dns_actions),
             ("@@RUNNER@@", runner),
             ("@@WATCH@@", _WATCH)):
