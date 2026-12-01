@@ -60,7 +60,58 @@ versioning, and dates are UTC.
   yet run, which is normal right after a deploy but is also what a missing batch
   logon right looks like.
 
+- Every cloud provider now checks the account before Terraform starts, instead
+  of letting a no arrive partway through an apply. Azure has done this since
+  0.10.0; AWS and GCP now ship the same kind of check in the export, run as the
+  first phase of a deploy, and stop before anything is created. A half built
+  range is the expensive failure: Terraform makes what it can and leaves it
+  running, so the operator has to work out what to delete before trying again.
+  On AWS it counts Elastic IPs, which is the limit a range meets first and the
+  easiest to miscount, because every NAT gateway holds one as well as every
+  public host, so a two network offense range spends five of the default five on
+  its own. It also counts running on-demand vCPUs net of what is already
+  running, since a second range is the case that bites, and checks the IAM
+  actions the auto-stop schedule needs, which `AmazonEC2FullAccess` does not
+  grant and which would otherwise fail the apply at its last resource. On GCP it
+  checks the global `CPUS_ALL_REGIONS` quota, which is the real gate and which
+  another region does not escape, the regional CPU and address quotas, and the
+  APIs the generated code needs, since Terraform does not enable them. Both are
+  read only, both ship in the export and run on their own as
+  `python aws_preflight.py .` or `python gcp_preflight.py .`, and a check that
+  cannot run is a warning rather than a stop, so an unreadable quota never
+  blocks a deploy that would have worked. `REDSTACKPRO_SKIP_PREFLIGHT=1` skips
+  them, as on Azure.
+
 ### Fixed
+
+- An Azure range with two networks no longer fails its own apply. Azure holds a
+  virtual network in `Updating` for the length of a subnet write and refuses to
+  peer a network that is not `Succeeded`, and the generated peering named only
+  the two networks, so Terraform was free to create it beside a subnet that was
+  still being written. A live apply died with
+  `ReferencedResourceNotProvisioned` and an immediate re-run, with nothing
+  changed, succeeded, which is what a race looks like. The peering now waits for
+  every subnet on both sides. Only offense topologies are affected, since they
+  are the ones with a second network.
+
+- The Azure preflight uses a VM size the subscription can actually run, rather
+  than stopping to ask for one. A fresh pay-as-you-go subscription is not
+  offered the shipped defaults in `eastus2`, which failed a first deploy on a
+  size the operator could not have known about in advance, and the preflight was
+  already working out a set that fits in order to print it. It now applies that
+  set, writes it to `terraform/zz-preflight-sizes.auto.tfvars`, which apply
+  reads, and prints what it found and what it changed, including a memory
+  shortfall when the only size with quota room is smaller. Deleting that file
+  returns to the topology's own sizes. It substitutes only what a resize can
+  fix: a size Azure does not list at all is a typo and still stops, because
+  running something else would hide the mistake.
+
+- `POST /validate` answers an unknown provider instead of crashing. The name
+  reached the registry lookup and the `KeyError` surfaced as a 500, while
+  `compile` had answered the same input with a message since it was written.
+  That loop is the agent interface, so a typo now comes back as an invalid
+  request naming the providers that do exist. A request with no provider still
+  means skip the provider specific checks.
 
 - The autologon vulnerability no longer ignores the account a range asked for.
   The role read a variable the compiler never set, so every deploy signed in the
