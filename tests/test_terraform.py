@@ -2101,6 +2101,39 @@ def test_the_operator_box_reports_its_kit_to_the_jumpbox():
     assert "exit " not in report, "reporting must never decide the exit code"
 
 
+def test_the_report_signs_with_a_key_only_system_can_read():
+    """Live on AWS, every report failed although the key was authorized, sshd was
+    up and the firewall was open:
+
+        WARNING: UNPROTECTED PRIVATE KEY FILE!
+        Permissions for 'C:\\redstackpro\\id_ed25519' are too open ... Try
+        removing permissions for user: ...\\redop
+
+    The shared key is readable by the operator on purpose, so MobaXterm can use
+    it, and the report runs as SYSTEM, which Windows OpenSSH counts as another
+    account reading the key. It therefore ignores the key entirely. Reporting
+    copies it somewhere only SYSTEM and Administrators can read, and removes the
+    copy after. See issue #10.
+    """
+    text = _operator_setup_text()
+    report = text.split("Report the result to the jumpbox", 1)[1]
+    report = report.split("\nif ($rspFailed.Count -eq 0) {", 1)[0]
+
+    assert "$rspKeyForReport" in report
+    assert "ssh -i $rspKeyForReport" in report, "the report must not use the shared key"
+    assert "ssh -i $RspKeyPath" not in report
+    # Only the two accounts Windows OpenSSH accepts, and nothing left behind.
+    grant = [line for line in report.splitlines() if "icacls $rspKeyForReport" in line]
+    assert grant, "the copy must be locked down before it is used"
+    assert '"SYSTEM:R" "Administrators:R"' in grant[0]
+    assert "$operator" not in grant[0], "granting the operator is what broke it"
+    assert "Remove-Item $rspKeyForReport" in report
+
+    # The operator's own copy keeps its permissions: the saved MobaXterm
+    # sessions sign with it as the operator, not as SYSTEM.
+    assert '"$operator`:R"' in text
+
+
 def test_verify_stack_checks_the_windows_operator_kit():
     """The reporting above is only worth having if something reads it. A missing
     report is a note rather than a failure: the box may not have finished, and

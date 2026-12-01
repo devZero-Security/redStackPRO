@@ -396,6 +396,15 @@ Full log: $RspLogPath
 # block, the key is already an authorized key for the platform account on every
 # host, and an offense stack allows its hosts to reach each other.
 if (Get-Command ssh -ErrorAction SilentlyContinue) {
+    # This runs as SYSTEM, and the shared key is readable by the operator on
+    # purpose, so MobaXterm can use it. Windows OpenSSH refuses a private key
+    # another account can read ("UNPROTECTED PRIVATE KEY FILE", key ignored),
+    # which failed every report on a live range while the key itself was fine.
+    # Report from a copy only SYSTEM and Administrators can read, and delete it
+    # after. Same bug class as the key ACL deploy.ps1 fixes for the operator.
+    $rspKeyForReport = Join-Path $env:TEMP "rsp-report-key"
+    Copy-Item $RspKeyPath $rspKeyForReport -Force
+    & icacls $rspKeyForReport /inheritance:r /grant:r "SYSTEM:R" "Administrators:R" 2>&1 | Out-Null
     $rspReport = @"
 host: $env:COMPUTERNAME
 when: $(Get-Date -Format s)
@@ -409,7 +418,7 @@ installed: $(($rspVersions.Keys | ForEach-Object { "$_=$($rspVersions[$_])" }) -
         # nothing about why. A live range failed all three attempts with the key
         # authorized, sshd up, the folder present and the firewall open, and the
         # reason was unrecoverable because it had been discarded.
-        $rspOut = ($rspReport | & ssh -i $RspKeyPath -o StrictHostKeyChecking=no `
+        $rspOut = ($rspReport | & ssh -i $rspKeyForReport -o StrictHostKeyChecking=no `
             -o UserKnownHostsFile=NUL -o ConnectTimeout=10 -o BatchMode=yes `
             "$operator@guac" `
             "mkdir -p /opt/redstackpro/status && cat > /opt/redstackpro/status/$env:COMPUTERNAME" 2>&1)
@@ -417,6 +426,7 @@ installed: $(($rspVersions.Keys | ForEach-Object { "$_=$($rspVersions[$_])" }) -
         Write-Host "[*] jumpbox report attempt $try did not land: $($rspOut -join ' ')"
         Start-Sleep -Seconds (15 * $try)
     }
+    Remove-Item $rspKeyForReport -Force -ErrorAction SilentlyContinue
 } else {
     Write-Host "[!] no ssh client, cannot report the result to the jumpbox"
 }

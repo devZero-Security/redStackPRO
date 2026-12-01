@@ -36,6 +36,14 @@ versioning, and dates are UTC.
 
 ### Fixed
 
+- The Windows operator box can report its kit to the jumpbox again. It signs
+  with the key it already holds, and that key is readable by the operator on
+  purpose so the saved MobaXterm sessions work, but the report runs as SYSTEM
+  and Windows OpenSSH ignores a private key another account can read. Every
+  report on a live range failed with the key authorized, sshd up and the
+  firewall open. It now reports from a copy only SYSTEM and Administrators can
+  read, and deletes the copy afterwards.
+
 - The autologon vulnerability no longer ignores the account a range asked for.
   The role read a variable the compiler never set, so every deploy signed in the
   built-in administrator whatever the scenario wanted. This matters more since
