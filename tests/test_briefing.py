@@ -9,7 +9,7 @@ from redstackpro.authoring import set_redirector_hostname
 from redstackpro.briefing import range_briefing
 from redstackpro.export import compile_topology
 from redstackpro.registry import Registry
-from shipped import load
+from shipped import example, load
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -307,3 +307,40 @@ def test_the_client_image_providers_match_the_canvas_and_cap005():
     js = (ROOT / "frontend/src/activity.js").read_text(encoding="utf-8")
     m = re.search(r"export const CLIENT_IMAGE_PROVIDERS = (\[[^\]]*\]);", js)
     assert m and json.loads(m.group(1)) == list(CLIENT_IMAGE_PROVIDERS)
+
+
+def _without_redirectors(doc):
+    import copy
+
+    doc = copy.deepcopy(doc)
+    gone = [n["id"] for n in doc["nodes"] if n["kind"] == "redirector"]
+    doc["nodes"] = [n for n in doc["nodes"] if n["id"] not in gone]
+    doc["edges"] = [e for e in doc["edges"]
+                    if e["source"] not in gone and e["target"] not in gone]
+    return doc
+
+
+def test_a_redirector_less_offense_stack_does_not_claim_a_front_door():
+    """The intro already branched on whether a redirector exists; the bullets
+    did not, so a stack built without one told its operator that a beacon
+    calls a redirector that was never deployed."""
+    from redstackpro.export import compile_topology
+    from redstackpro.registry import Registry
+
+    doc = _without_redirectors(example("minimal.json"))
+    body = compile_topology(doc, Registry(),
+                            provider="aws")["OFFENSE-BRIEFING.md"]
+    assert "Redirectors front your C2" not in body
+    assert "no redirector" in body
+    # and the intro and the bullets have to agree with each other
+    assert "each redirector is a public C2 front door" not in body
+
+
+def test_a_stack_with_a_redirector_still_explains_the_front_door():
+    from redstackpro.export import compile_topology
+    from redstackpro.registry import Registry
+
+    body = compile_topology(example("minimal.json"), Registry(),
+                            provider="aws")["OFFENSE-BRIEFING.md"]
+    assert "Redirectors front your C2" in body
+    assert "no redirector" not in body

@@ -2342,3 +2342,48 @@ def test_deploy_sh_and_its_runner_are_valid_bash(tmp_path, provider, name):
         done = subprocess.run([bash, "-n", path.name], cwd=tmp_path,
                               capture_output=True, text=True)
         assert done.returncode == 0, done.stderr
+
+
+def repr_ps(value):
+    """A PowerShell single-quoted literal, apostrophes doubled."""
+    return chr(39) + value.replace(chr(39), chr(39) * 2) + chr(39)
+
+
+def test_deploy_ps1_quotes_the_export_path_for_bash():
+    """An apostrophe in the path closed the bash quote early and the whole
+    command line fell apart, so anyone whose Windows user name contains one
+    could not deploy at all. manage.ps1 had the helper already; deploy.ps1
+    hand-quoted."""
+    from redstackpro.deploy import DEPLOY_PS1
+
+    assert 'function ConvertTo-BashWord' in DEPLOY_PS1
+    assert '$here = ConvertTo-BashWord' in DEPLOY_PS1
+    # the call site must not re-quote what the helper already quoted
+    assert "cd $here &&" in DEPLOY_PS1
+    assert "cd '$here'" not in DEPLOY_PS1
+
+
+@pytest.mark.skipif(_windows_powershell() is None,
+                    reason="needs Windows PowerShell")
+@pytest.mark.skipif(_bash() is None, reason="needs Git Bash")
+@pytest.mark.parametrize("folder", ["plain", "O" + "'" + "Brien",
+                                    "Mike" + "'" + "s PC"])
+def test_the_quoting_survives_a_real_bash_cd(tmp_path, folder):
+    """Executed: PowerShell quotes the path, Git Bash cd's into it. The old
+    hand-quoting died here with 'unexpected EOF while looking for matching'
+    on both apostrophe cases."""
+    target = tmp_path / folder
+    target.mkdir()
+    posix = str(target).replace(chr(92), '/')
+    script = tmp_path / "run.ps1"
+    script.write_text(
+        "function ConvertTo-BashWord([string]$s) { \"'\" + ($s -replace \"'\", \"'" + '\\' + "''\") + \"'\" }" + chr(10)
+        + "$here = ConvertTo-BashWord " + repr_ps(posix) + chr(10)
+        + "& " + repr_ps(_bash()) + " -lc \"cd $here && pwd\"" + chr(10),
+        encoding="utf-8")
+    out = subprocess.run([_windows_powershell(), "-NoProfile",
+                          "-ExecutionPolicy", "Bypass", "-File", str(script)],
+                         capture_output=True, text=True)
+    assert out.returncode == 0, out.stderr
+    assert "unexpected EOF" not in (out.stdout + out.stderr)
+    assert folder in out.stdout, out.stdout

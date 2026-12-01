@@ -501,13 +501,17 @@ if (-not $bash) {
 
 # Git Bash reads a drive letter path happily as long as the separators are
 # forward slashes, so no /c/-style translation is needed.
+# Single-quoted for bash, with any apostrophe in the path escaped. A path
+# like C:\Users\O'Brien closed the quote early and broke the command line.
+# manage.ps1 has quoted its words since its arguments started going through.
+function ConvertTo-BashWord([string]$s) { "'" + ($s -replace "'", "'\''") + "'" }
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
-$here = $root -replace '\\', '/'
+$here = ConvertTo-BashWord ($root -replace '\\', '/')
 @@PS1_COLOR@@
 @@PS1_KEY_ACL@@
 # REDSTACKPRO_FROM_PS1 has deploy.sh print its closing paths the PowerShell way
 # (keys\id_ed25519). Set for that one process, so it does not stay in the session.
-& $bash -lc "cd '$here' && REDSTACKPRO_FROM_PS1=1 REDSTACKPRO_COLOR=$color REDSTACKPRO_KEY_ACL='$keyacl' bash deploy.sh"
+& $bash -lc "cd $here && REDSTACKPRO_FROM_PS1=1 REDSTACKPRO_COLOR=$color REDSTACKPRO_KEY_ACL='$keyacl' bash deploy.sh"
 exit $LASTEXITCODE
 """
 

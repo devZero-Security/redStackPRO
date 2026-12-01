@@ -193,12 +193,26 @@ def range_briefing(document, registry=None, provider=None):
             "over RDP and Linux over SSH, each one a click. Jumpbox SSH stays "
             "available for scripting and `ProxyJump`, but the portal is the "
             "intended path.",
-            "- **Redirectors front your C2.** A beacon on a target calls the "
-            "redirector's address, which forwards to the teamserver; the "
-            "teamserver itself is never exposed.",
-            "- **No direct path** from your machine to a backend host: management "
-            "and C2 both route through the jumpbox and the redirectors.",
         ]
+        # Only say it when there is one. An offense stack can be built with
+        # no redirector at all, and the briefing told its operator to expect
+        # a front door that was never deployed.
+        if public_rdr:
+            lines += [
+                "- **Redirectors front your C2.** A beacon on a target calls "
+                "the redirector's address, which forwards to the teamserver; "
+                "the teamserver itself is never exposed.",
+                "- **No direct path** from your machine to a backend host: "
+                "management and C2 both route through the jumpbox and the "
+                "redirectors.",
+            ]
+        else:
+            lines += [
+                "- **No direct path** from your machine to a backend host: "
+                "management and C2 both route through the jumpbox. This stack "
+                "has no redirector, so a beacon calls a teamserver's own "
+                "address and nothing stands in front of it.",
+            ]
     elif jump:
         lines += [
             "", "## The access model", "",
