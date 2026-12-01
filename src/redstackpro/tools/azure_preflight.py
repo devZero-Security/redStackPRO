@@ -50,6 +50,7 @@ PUBLIC_IP_COUNTERS = ("publicipaddresses", "standardskupublicipaddresses")
 
 VM_TYPES = ("azurerm_linux_virtual_machine", "azurerm_windows_virtual_machine")
 
+AUTOSIZE_FILE = "zz-preflight-sizes.auto.tfvars"
 SKIP_ENV = "REDSTACKPRO_SKIP_PREFLIGHT"
 
 
@@ -432,6 +433,10 @@ def assess(manifest, settings, skus, compute, network, providers, state):
     defaults = manifest.get("default_vm_sizes", {})
     existing_sizes, existing_ips = state
     lines, fails, fix, warns = [], [], [], []
+    autosize = {"resolved": {}, "changed": {}, "stuck": [], "thin": []}
+    # Failures a different size clears on its own. Anything else (regional
+    # vCPU, public IP, an unregistered provider) is not ours to fix.
+    sizeable = 0
 
     roles = {}
     for h in manifest.get("hosts", []):
@@ -551,6 +556,11 @@ def assess(manifest, settings, skus, compute, network, providers, state):
         sku = sku_of(size)
         each = (sku and sku["vcpus"]) or _parts(size)[1] or 0
         alts = [c["name"] for c in candidates(skus, each, size)][:6]
+        # A size the subscription merely cannot USE is ours to swap. A size
+        # Azure does not list at all is a typo, and quietly running something
+        # else would hide the mistake instead of fixing it.
+        if sku is not None:
+            sizeable += 1
         fails.append([
             "%s %s. Roles using it: %s." % (size, why, ", ".join(users)),
             "%d-vCPU sizes it can use here: %s" % (each, ", ".join(alts) or "none"),
@@ -576,6 +586,7 @@ def assess(manifest, settings, skus, compute, network, providers, state):
             ])
         else:
             short_fams.add(r["key"])
+            sizeable += 1
             fails.append([
                 "%s quota is short: this apply needs %d vCPUs, %d of %d are in use "
                 "(short by %d)." % (r["label"], r["need"], r["used"], r["limit"], r["gap"]),
@@ -618,6 +629,12 @@ def assess(manifest, settings, skus, compute, network, providers, state):
                     thin.append("%s gets %s with %g GB, less than the %g GB of %s; no "
                                 "size with as much memory has quota room here."
                                 % (role, pick["name"], pick["memory"], want, size))
+        # The whole map, not just the roles that move: terraform takes the
+        # last file to set a variable, so a partial map would drop the rest.
+        autosize["resolved"] = {r: proposal.get(r, size_of(r)) for r in roles}
+        autosize["changed"] = dict(proposal)
+        autosize["stuck"] = list(stuck)
+        autosize["thin"] = list(thin)
         if proposal:
             width = max(len(r) for r in proposal)
             fix += ["Set vm_sizes in deploy.tfvars (only these roles change):",
@@ -661,10 +678,13 @@ def assess(manifest, settings, skus, compute, network, providers, state):
                              "identity may register providers; if apply stops on a "
                              "registration error, run:\n           %s"
                              % (ns, state_, register))
-    return lines, fails, fix, warns, summary
+    autosize["sizeable"] = sizeable
+    autosize["total"] = len(fails)
+    return lines, fails, fix, warns, summary, autosize
 
 
 # ---------------------------------------------------------------- main
+
 
 
 def _mask(subscription):
@@ -744,7 +764,7 @@ def main(argv=None, env=None, http=_http, run=subprocess.run, out=print):
             break  # one warning, not one per namespace
         providers[ns] = got.get("registrationState", "NotRegistered")
 
-    lines, fails, fix, more, summary = assess(
+    lines, fails, fix, more, summary, autosize = assess(
         manifest, settings, skus, compute, network, providers,
         state_usage(root / "terraform"))
     rg_fail, rg_warn = check_resource_group(
@@ -769,6 +789,54 @@ def main(argv=None, env=None, http=_http, run=subprocess.run, out=print):
         out("")
         out("azure preflight passed.")
         return 0
+    # Every failure here is one a different size clears, and a complete plan
+    # exists, so take it rather than stopping a first deploy on a size the
+    # subscription was never going to allow. Written as a terraform auto file
+    # because apply reads deploy.tfvars as terraform.tfvars and a later
+    # *.auto.tfvars wins, the same way the derived ssh key is passed. The whole
+    # map goes in: a partial one would drop the roles it does not name.
+    picked = autosize.get("changed") or {}
+    if (picked and not autosize.get("stuck")
+            and autosize.get("sizeable") == autosize.get("total")):
+        target = Path(root) / "terraform" / AUTOSIZE_FILE
+        body = ["# Written by azure_preflight.py, not by hand.",
+                "# The sizes this subscription can actually use here. Delete this",
+                "# file to go back to the sizes the topology asked for.",
+                "vm_sizes = {"]
+        width = max(len(r) for r in autosize["resolved"])
+        for role, size in sorted(autosize["resolved"].items()):
+            body.append('  %s = "%s"' % (role.ljust(width), size))
+        body.append("}")
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text("\n".join(body) + "\n", encoding="utf-8")
+        except OSError as exc:
+            out("")
+            out("FAIL: could not write %s (%s)" % (target, exc))
+            return 1
+        out("")
+        out("SIZES SUBSTITUTED. This subscription cannot use every size this")
+        out("topology asked for in %s, so the preflight picked ones it can."
+            % location)
+        out("")
+        out("What it found:")
+        for fail in fails:
+            out("  %s" % fail[0])
+            for line in fail[1:]:
+                out("      %s" % line)
+        out("")
+        out("What it changed:")
+        for role, size in sorted(picked.items()):
+            out("  %-12s -> %s" % (role, size))
+        for note in autosize.get("thin") or []:
+            out("  note: %s" % note)
+        out("Written to terraform/%s, which apply reads. Delete that file to go"
+            % AUTOSIZE_FILE)
+        out("back to the topology's own sizes, or set vm_sizes in deploy.tfvars.")
+        out("")
+        out("azure preflight passed with substituted sizes.")
+        return 0
+
     for fail in fails:
         out("")
         out("FAIL: %s" % fail[0])

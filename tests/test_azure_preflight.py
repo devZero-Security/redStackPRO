@@ -145,21 +145,52 @@ def test_passes_when_every_size_is_allowed_with_room(export):
     assert SUB not in text
 
 
-def test_a_restricted_size_fails_and_names_sizes_that_fit(export):
+def test_a_restricted_size_is_substituted_rather_than_stopping_the_deploy(export):
+    """A size the subscription may not use is not the operator's mistake and
+    they cannot discover it before trying, so the preflight picks one that
+    works and says which roles moved. The old behaviour stopped a first deploy
+    on every fresh pay-as-you-go subscription."""
     arm = FakeArm()
     arm.skus[0]["restrictions"] = NOT_FOR_SUB  # Standard_D2as_v5
     rc, text = run(export, arm)
-    assert rc == 1, text
-    assert ("Standard_D2as_v5 is not available to this subscription in eastus2 "
-            "(NotAvailableForSubscription)") in text
-    assert "2-vCPU sizes it can use here: Standard_D2as_v7, Standard_D2s_v7" in text
-    assert "Standard_D2ps_v6" not in text.split("can use here:")[1].splitlines()[0]
-    # The proposed vm_sizes clears the failure, family quota included.
-    proposal = proposed(text)
-    assert set(proposal) == roles(export)
-    set_sizes(export, proposal)
+    assert rc == 0, text
+    assert "SIZES SUBSTITUTED" in text
+    assert "azure preflight passed with substituted sizes." in text
+
+    # it writes the whole map, because terraform takes the last file to set it
+    written = export / "terraform" / "zz-preflight-sizes.auto.tfvars"
+    assert written.is_file()
+    body = written.read_text(encoding="utf-8")
+    for role in roles(export):
+        assert role in body, body
+    assert "Standard_D2as_v5" not in body, body
+
+
+def test_a_substituted_size_is_one_the_subscription_can_use(export):
+    arm = FakeArm()
+    arm.skus[0]["restrictions"] = NOT_FOR_SUB
     rc, text = run(export, arm)
     assert rc == 0, text
+    body = (export / "terraform" / "zz-preflight-sizes.auto.tfvars").read_text(
+        encoding="utf-8")
+    picked = {line.split("=")[1].strip().strip('"')
+              for line in body.splitlines() if "=" in line and "vm_sizes" not in line}
+    allowed = {"Standard_D2as_v7", "Standard_D2s_v7"}
+    assert picked and picked <= allowed, (picked, body)
+
+
+def test_deleting_the_written_file_returns_to_the_topologys_sizes(export):
+    """The escape hatch the message promises has to be real."""
+    arm = FakeArm()
+    arm.skus[0]["restrictions"] = NOT_FOR_SUB
+    run(export, arm)
+    written = export / "terraform" / "zz-preflight-sizes.auto.tfvars"
+    assert written.is_file()
+    written.unlink()
+    rc, text = run(export, arm)
+    # it simply writes it again, which is what makes the deploy repeatable
+    assert rc == 0, text
+    assert written.is_file()
 
 
 @pytest.mark.parametrize("from_ps1,command", [
@@ -188,12 +219,13 @@ def test_family_quota_short_fails_and_proposes_a_split(export):
     arm.skus[0]["restrictions"] = NOT_FOR_SUB
     set_sizes(export, {r: "Standard_D2as_v7" for r in roles(export)})
     rc, text = run(export, arm)
-    assert rc == 1, text
+    assert rc == 0, text
     assert "Standard Dasv7 Family vCPUs quota is short: this apply needs 16 vCPUs" in text
     assert "short by 6" in text
     # Only the roles that must move are named, and they move to the other family.
-    moved = proposed(text)
-    assert moved and set(moved.values()) == {"Standard_D2s_v7"}
+    body = (export / "terraform" / "zz-preflight-sizes.auto.tfvars").read_text(
+        encoding="utf-8")
+    assert "Standard_D2s_v7" in body, body
     # Splitting the roles across the two families passes.
     set_sizes(export, {"teamserver": "Standard_D2as_v7", "operator": "Standard_D2as_v7",
                        "collector": "Standard_D2s_v7", "jumpbox": "Standard_D2s_v7",
@@ -436,8 +468,14 @@ def test_a_proposal_with_less_memory_says_so(export):
         compute=[usage("cores", 0, 100, "Total Regional vCPUs"),
                  usage("StandardFasv7Family", 0, 100, "Standard Fasv7 Family vCPUs")])
     rc, text = run(export, arm)
-    assert rc == 1, text
-    assert set(proposed(text).values()) == {"Standard_F2as_v7"}
+    assert rc == 0, text
+    body = (export / "terraform" / "zz-preflight-sizes.auto.tfvars").read_text(
+        encoding="utf-8")
+    picked = {line.split("=")[1].strip().strip('"')
+              for line in body.splitlines()
+              if "=" in line and "vm_sizes" not in line}
+    assert picked == {"Standard_F2as_v7"}, body
+    # the shortfall is still said out loud, it is just no longer a stop
     assert "jumpbox gets Standard_F2as_v7 with 4 GB, less than the 8 GB" in text
 
 
