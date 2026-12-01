@@ -10,7 +10,7 @@ name: redstackpro
 services:
   redstackpro:
     build: .
-    image: ghcr.io/devzero-security/redstackpro:0.10.0
+    image: ghcr.io/devzero-security/redstackpro:0.11.0
     ports:
       - "${REDSTACKPRO_PORT:-8000}:8000"
     volumes:

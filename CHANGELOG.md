@@ -3,7 +3,7 @@
 All notable changes to redStackPRO are recorded here. The project uses semantic
 versioning, and dates are UTC.
 
-## [Unreleased]
+## [0.11.0] (2026-12-01)
 
 ### Added
 
@@ -34,20 +34,33 @@ versioning, and dates are UTC.
   is remembered in that browser and carries to the next node and the next list, the
   way the side panel widths already do, and it is never part of a topology.
 
-### Fixed
+- The Windows operator box reports its operator kit to the jumpbox, and
+  `verify.py stack` checks that it arrived complete. The Windows operator is the
+  one host with no WinRM: Ansible never reaches it, so it appears in no PLAY
+  RECAP, and a range could report a clean run, pass every front door and stack
+  check, and still hand over an operator box with half its tooling missing, with
+  the only evidence a file on a desktop someone had to RDP into. It now reports
+  at the end of its boot script over ssh to the jumpbox, signing with a copy of
+  the stack key that only SYSTEM can read, and reports under its canvas node
+  name rather than the cloud's own computer name, which matches nothing in the
+  export. The report is best effort: it is guarded on an ssh client existing,
+  retried for a jumpbox that may not be ready yet, and never touches the boot
+  script's exit code, so a missing report is a note rather than a failure.
 
-- A Windows operator box reports under its canvas node name. It named itself by
-  the Windows computer name, which on AWS is the cloud's own EC2AMAZ-xxxxxxx and
-  matches nothing in the export, so a report that had arrived was still read as
-  a box that never reported. The cloud's name is still in the report, as a
-  second line rather than as the identity.
-- The Windows operator box can report its kit to the jumpbox again. It signs
-  with the key it already holds, and that key is readable by the operator on
-  purpose so the saved MobaXterm sessions work, but the report runs as SYSTEM
-  and Windows OpenSSH ignores a private key another account can read. Every
-  report on a live range failed with the key authorized, sshd up and the
-  firewall open. It now reports from a copy only SYSTEM and Administrators can
-  read, and deletes the copy afterwards.
+- `verify.py stack` checks that the activity bots actually run. A bot that
+  silently never runs leaves a range looking right and behaving wrong: nothing
+  in memory to steal, nothing to coerce or capture, and the operator blames
+  their own tooling rather than the range. For every host the export says should
+  be running one, the scheduled task now has to exist, run as the user the
+  topology named, and have last finished cleanly. The expectation is read from
+  `host_vars`, so it follows whatever was asked for rather than a fixed list,
+  and a schedule bot with no user is expected to run as SYSTEM, which the role
+  does deliberately to leave no credential on the host. Two task results are
+  reported rather than passed or failed: 267009, caught mid run, and 267011, not
+  yet run, which is normal right after a deploy but is also what a missing batch
+  logon right looks like.
+
+### Fixed
 
 - The autologon vulnerability no longer ignores the account a range asked for.
   The role read a variable the compiler never set, so every deploy signed in the
