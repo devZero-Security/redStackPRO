@@ -66,7 +66,9 @@ def test_generates_expected_paths(redstack):
     assert set(out) == {
         "terraform/versions.tf", "terraform/variables.tf",
         "terraform/terraform.tfvars", "terraform/main.tf",
-        "terraform/firewall.tf", "terraform/outputs.tf"}
+        "terraform/firewall.tf", "terraform/outputs.tf",
+        # not HCL: what gcp_preflight.py reads to count what the apply creates
+        "terraform/preflight.json"}
 
 
 def test_all_output_is_parseable_hcl(redstack):

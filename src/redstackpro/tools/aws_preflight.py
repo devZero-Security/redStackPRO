@@ -32,6 +32,7 @@ Run it on its own at any time:
 import argparse
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -61,7 +62,12 @@ class CliError(Exception):
 
 def run_aws(args, region, run=subprocess.run, timeout=60):
     """One AWS CLI call, JSON out. Raises CliError with the CLI's own words."""
-    cmd = ["aws"] + args + ["--region", region, "--output", "json"]
+    # shutil.which, not the bare name: on Windows aws is a .cmd and
+    # subprocess will not resolve it, which skipped the check silently.
+    exe = shutil.which("aws")
+    if not exe:
+        raise CliError("the aws CLI is not on PATH")
+    cmd = [exe] + args + ["--region", region, "--output", "json"]
     try:
         proc = run(cmd, capture_output=True, text=True, timeout=timeout)
     except FileNotFoundError:

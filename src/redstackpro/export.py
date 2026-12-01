@@ -903,6 +903,11 @@ def compile_topology(document, registry=None, provider="gcp", region=None):
     if provider == "aws":
         files["aws_preflight.py"] = (
             ASSETS.parent / "tools" / "aws_preflight.py").read_text(encoding="utf-8")
+    # GCP's gate is the GLOBAL CPUS_ALL_REGIONS quota, not the regional one, so
+    # a large range stops wherever it is deployed unless somebody checks first.
+    if provider == "gcp":
+        files["gcp_preflight.py"] = (
+            ASSETS.parent / "tools" / "gcp_preflight.py").read_text(encoding="utf-8")
     # The one-command deploy: apply Terraform, then provision from the jumpbox
     # (the managed hosts are on a private subnet only it can reach). Emitted only
     # when the topology has a jumpbox to stage through. Provider-aware: a GCP export

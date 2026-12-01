@@ -5,6 +5,8 @@ host without depending on the host resource, which is why this backend needs no
 per host firewall object. The AWS backend does.
 """
 
+import json
+
 from .plan import (  # noqa: F401  GenerationError re-exported
     GenerationError, align, operator_hosts_hcl,
     operator_source_ranges_check, time_provider)
@@ -102,7 +104,37 @@ def files(plan):
         "terraform/terraform.tfvars": _tfvars(plan),
         "terraform/main.tf": _main(plan),
         "terraform/firewall.tf": _firewall(plan),
+        "terraform/preflight.json": _preflight_manifest(plan),
     }
+
+
+# The gcp/host module's own default, used when DEFAULT_MACHINE names no
+# machine type for a role.
+MODULE_DEFAULT_MACHINE = "e2-medium"
+
+
+def _preflight_manifest(plan):
+    """What gcp_preflight.py checks the project against.
+
+    The gate on GCP is not the regional CPU quota people look at, it is the
+    GLOBAL CPUS_ALL_REGIONS one, which defaults to 32 per project and stops
+    a large range wherever it is deployed. Built from the same calls _main
+    uses, so the count cannot drift from what the apply creates."""
+    hosts = [{"name": plan.tag(n["id"]), "role": n["kind"],
+              "public_ip": plan.takes_public_address(n),
+              "machine_type": DEFAULT_MACHINE.get(
+                  n["kind"], MODULE_DEFAULT_MACHINE)}
+             for n in sorted(plan.hosts(), key=lambda n: plan.tag(n["id"]))]
+    return json.dumps({
+        "provider": "gcp",
+        "default_region": plan.region,
+        "hosts": hosts,
+        "networks": len(plan.networks()),
+        # Cloud NAT needs no address of its own, so only the hosts that take
+        # an external address count toward IN_USE_ADDRESSES
+        "external_ips": sum(1 for n in plan.hosts()
+                            if plan.takes_public_address(n)),
+    }, indent=2) + "\n"
 
 
 # ---------------------------------------------------------------- static parts

@@ -1763,8 +1763,8 @@ def test_phases_are_numbered_against_the_count_the_script_prints(provider):
     script = generate_deploy_script(example("redstack.json"), Registry(), provider=provider)
     called = re.findall(r'^phase "([^"]+)"$', _code(script, local_only=True), re.M)
     assert called == list(phase_titles(provider))
-    # azure and aws each run a cloud preflight before apply; gcp does not yet
-    assert len(called) == (8 if provider in ("azure", "aws") else 7)
+    # every cloud provider now runs a preflight before apply
+    assert len(called) == 8
     assert "\nRSP_PHASES=%d\n" % len(called) in script
 
 
