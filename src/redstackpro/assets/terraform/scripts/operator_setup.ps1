@@ -351,6 +351,63 @@ New-Item -ItemType Directory -Force -Path "C:\Tools" | Out-Null
 # and the script exits non-zero so the boot wrapper leaves its done marker off
 # and the next boot retries. A marker that lies is worse than no marker: it sends
 # the operator looking for their own mistake.
+# A failed package is usually transient, so the box should repair itself on the
+# next boot. It used to rely on the cloud re-running user data, which on a live
+# AWS range it did not do (issue #17), so the retry is a scheduled task instead:
+# ours, identical on all three providers, and the same approach the GCP domain
+# controller promotion uses when WinRM drops under it.
+#
+# The retry deliberately does NOT carry RSP_HOSTS or RSP_SSH_KEY. Both steps are
+# guarded by their variable, the hosts line is Add-Content and would append a
+# duplicate every boot, and the key is already on disk from the first run. What
+# is left to redo is the package install, which is what failed.
+$RspRetryTask = "redStackPRO-operator-kit-retry"
+$RspRetryDir = "C:\redstackpro"
+$RspRetryScript = "$RspRetryDir\retry-operator-kit.ps1"
+$RspRetryInstaller = "$RspRetryDir\operator_setup.ps1"
+
+function Remove-RspRetryTask {
+    try {
+        if (Get-ScheduledTask -TaskName $RspRetryTask -ErrorAction SilentlyContinue) {
+            Unregister-ScheduledTask -TaskName $RspRetryTask -Confirm:$false
+            Write-Host "[*] removed the retry task; the kit is complete"
+        }
+    } catch { Write-Host "[*] could not remove the retry task: $_" }
+}
+
+function Register-RspRetryTask {
+    try {
+        New-Item -ItemType Directory -Force -Path $RspRetryDir | Out-Null
+        # Keep our own copy: the boot wrapper leaves the installer in
+        # C:\Windows\Temp, which is not somewhere to depend on across reboots.
+        Copy-Item -Path $PSCommandPath -Destination $RspRetryInstaller -Force
+        Set-Content -Path $RspRetryScript -Encoding ASCII -Value @"
+# Written by operator_setup.ps1. Re-runs the kit after a failed install.
+# No RSP_HOSTS or RSP_SSH_KEY on purpose: the hosts line would be appended
+# twice and the key is already on disk. See issue #17.
+`$env:RSP_OPERATOR = '$operator'
+`$env:RSP_NODE = '$($env:RSP_NODE)'
+& powershell.exe -ExecutionPolicy Bypass -File '$RspRetryInstaller'
+"@
+        $action = New-ScheduledTaskAction -Execute "powershell.exe" `
+            -Argument "-NonInteractive -ExecutionPolicy Bypass -File `"$RspRetryScript`""
+        $trigger = New-ScheduledTaskTrigger -AtStartup
+        $principal = New-ScheduledTaskPrincipal -UserId "SYSTEM" `
+            -LogonType ServiceAccount -RunLevel Highest
+        $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable `
+            -DontStopOnIdleEnd -ExecutionTimeLimit (New-TimeSpan -Hours 1)
+        Register-ScheduledTask -TaskName $RspRetryTask -Action $action `
+            -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
+        Write-Host "[*] registered $RspRetryTask so the next boot retries the kit"
+        return $true
+    } catch {
+        Write-Host "[*] could not register the retry task: $_"
+        return $false
+    }
+}
+
+if ($rspFailed.Count -eq 0) { Remove-RspRetryTask } else { $rspRetryArmed = Register-RspRetryTask }
+
 foreach ($dir in $profileDirs) {
     $deskDir = "$dir\Desktop"
     Remove-Item "$deskDir\_SETUP-IN-PROGRESS.txt" -Force -ErrorAction SilentlyContinue
@@ -382,8 +439,13 @@ fetch their installer from the vendor's own site).
 Finish it by hand in an elevated PowerShell:
   choco install $($rspFailed -join ' ') -y --no-progress
 
-Run that by hand. Do not count on a reboot to redo it: on a live range a reboot
-did not re-run the kit, and why is still open (see issue #17).
+$(if ($rspRetryArmed) {
+"Or reboot: a scheduled task ($RspRetryTask) runs the kit again at startup and
+removes itself once every package is installed."
+} else {
+"A reboot will NOT redo this: the retry task could not be registered, so finish
+it by hand with the command above."
+})
 Full log: $RspLogPath
 "@
     }
