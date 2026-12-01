@@ -8,11 +8,33 @@
 import { afterEach } from "vitest";
 import { cleanup } from "@testing-library/react";
 
+// It records what it watches so a test can stand in for the browser's own
+// notification: jsdom resizes nothing by itself, so nothing else would fire.
+const observers = new Set();
+
 class ResizeObserverStub {
-  observe() {}
-  unobserve() {}
-  disconnect() {}
+  constructor(callback) {
+    this.callback = callback;
+    this.targets = new Set();
+    observers.add(this);
+  }
+  observe(element) {
+    this.targets.add(element);
+  }
+  unobserve(element) {
+    this.targets.delete(element);
+  }
+  disconnect() {
+    this.targets.clear();
+    observers.delete(this);
+  }
 }
+
+global.resizeObserved = (element) => {
+  for (const observer of observers) {
+    if (observer.targets.has(element)) observer.callback([{ target: element }], observer);
+  }
+};
 
 class DOMMatrixReadOnlyStub {
   constructor(transform) {

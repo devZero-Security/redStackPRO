@@ -8,6 +8,7 @@ import {
   rowColumns, rowKind, setElsewhere, setVar,
 } from "./vulnForm.js";
 import { ACTIVITY_IDS, showsActivity } from "./activity.js";
+import { useListHeight } from "./listHeight.js";
 
 const OTHER = "__other__";
 
@@ -157,6 +158,9 @@ function RowsInput({ name, kind, rows, columns, disabled, onChange }) {
   const initial = () =>
     Object.fromEntries(columns.filter((c) => c.initial).map((c) => [c.field, c.initial]));
   const [draft, setDraft] = useState(initial);
+  // A long list (every GOAD ACL, every linked login) was a 180px box with no
+  // way out of it. Drag its corner instead; the height carries to the next one.
+  const { height, ref } = useListHeight("vulnRows", 180);
   const ready = columns.every((c) => !c.required || String(draft[c.field] ?? "").trim());
   const add = () => {
     const row = {};
@@ -171,7 +175,12 @@ function RowsInput({ name, kind, rows, columns, disabled, onChange }) {
   return (
     <>
       {rows.length ? (
-        <div className="rg-acls-list rg-vuln-rows">
+        <div
+          className="rg-acls-list rg-vuln-rows"
+          ref={ref}
+          style={{ height }}
+          title={`${name}. Drag the bottom corner to resize this list.`}
+        >
           {rows.map((r, i) => (
             <div key={i} className="rg-acl-row">
               <span className="rg-acl-pair">

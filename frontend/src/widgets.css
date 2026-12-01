@@ -80,7 +80,9 @@
 .rg-vuln-key code { font-family: ui-monospace, monospace; }
 .rg-vuln-key-raw { margin-left: 6px; font-size: 10px; color: var(--muted); }
 .rg-vuln-key-field > .rg-widget-warn { margin-top: 0; }
-.rg-vuln-rows { max-height: 180px; margin: 2px 0 4px; }
+/* The height is inline, from useListHeight, so a drag survives the next render
+   and the next node. max-height goes because it would cap the drag. */
+.rg-vuln-rows { max-height: none; min-height: 90px; resize: vertical; margin: 2px 0 4px; }
 .rg-vuln-rows-add { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; }
 .rg-vuln-rows-add input, .rg-vuln-rows-add select, .rg-vuln-rows-add textarea { min-width: 0; }
 .rg-vuln-rows-add textarea { grid-column: 1 / -1; }

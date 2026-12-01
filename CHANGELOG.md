@@ -28,6 +28,12 @@ versioning, and dates are UTC.
   the bots. An unset picker keeps the previous behaviour, the built-in local
   administrator.
 
+- A vulnerability settings list that holds more rows than fit, such as the access
+  rights on a GOAD node or its linked-server logins, can be dragged taller by its
+  bottom corner instead of being read through a fixed 180 pixel window. The height
+  is remembered in that browser and carries to the next node and the next list, the
+  way the side panel widths already do, and it is never part of a topology.
+
 ### Fixed
 
 - The autologon vulnerability no longer ignores the account a range asked for.
