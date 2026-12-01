@@ -74,6 +74,7 @@ resource "aws_instance" "this" {
     operator_setup            = var.operator_setup
     operator_setup_script_b64 = var.operator_setup_script_b64
     operator_hosts            = var.operator_hosts
+    node_id                   = var.node_id
     operator_ssh_key          = var.operator_ssh_key
     }) : templatefile("${path.module}/cloud-init.yaml.tftpl", {
     admin_username    = var.admin_username

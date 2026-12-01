@@ -89,6 +89,7 @@ resource "google_compute_instance" "this" {
         enable_winrm      = var.enable_winrm
         operator_setup    = var.operator_setup
         operator_hosts    = var.operator_hosts
+        node_id           = var.node_id
         operator_ssh_key  = var.operator_ssh_key
       })
       } : {

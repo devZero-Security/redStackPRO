@@ -36,6 +36,11 @@ versioning, and dates are UTC.
 
 ### Fixed
 
+- A Windows operator box reports under its canvas node name. It named itself by
+  the Windows computer name, which on AWS is the cloud's own EC2AMAZ-xxxxxxx and
+  matches nothing in the export, so a report that had arrived was still read as
+  a box that never reported. The cloud's name is still in the report, as a
+  second line rather than as the identity.
 - The Windows operator box can report its kit to the jumpbox again. It signs
   with the key it already holds, and that key is readable by the operator on
   purpose so the saved MobaXterm sessions work, but the report runs as SYSTEM

@@ -405,8 +405,14 @@ if (Get-Command ssh -ErrorAction SilentlyContinue) {
     $rspKeyForReport = Join-Path $env:TEMP "rsp-report-key"
     Copy-Item $RspKeyPath $rspKeyForReport -Force
     & icacls $rspKeyForReport /inheritance:r /grant:r "SYSTEM:R" "Administrators:R" 2>&1 | Out-Null
+    # Report under the canvas node name, not the Windows computer name. AWS
+    # names the box EC2AMAZ-xxxxxxx, which matches nothing in the export, so a
+    # report that arrived was still read as "has not reported its kit".
+    $rspNode = $env:RSP_NODE
+    if ([string]::IsNullOrWhiteSpace($rspNode)) { $rspNode = $env:COMPUTERNAME }
     $rspReport = @"
-host: $env:COMPUTERNAME
+host: $rspNode
+computer: $env:COMPUTERNAME
 when: $(Get-Date -Format s)
 result: $(if ($rspFailed.Count -eq 0) { 'complete' } else { 'incomplete' })
 missing: $($rspFailed -join ' ')
@@ -421,7 +427,7 @@ installed: $(($rspVersions.Keys | ForEach-Object { "$_=$($rspVersions[$_])" }) -
         $rspOut = ($rspReport | & ssh -i $rspKeyForReport -o StrictHostKeyChecking=no `
             -o UserKnownHostsFile=NUL -o ConnectTimeout=10 -o BatchMode=yes `
             "$operator@guac" `
-            "mkdir -p /opt/redstackpro/status && cat > /opt/redstackpro/status/$env:COMPUTERNAME" 2>&1)
+            "mkdir -p /opt/redstackpro/status && cat > /opt/redstackpro/status/$rspNode" 2>&1)
         if ($LASTEXITCODE -eq 0) { Write-Host "[+] result reported to the jumpbox"; break }
         Write-Host "[*] jumpbox report attempt $try did not land: $($rspOut -join ' ')"
         Start-Sleep -Seconds (15 * $try)

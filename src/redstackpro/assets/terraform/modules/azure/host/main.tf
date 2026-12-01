@@ -231,7 +231,7 @@ resource "azurerm_virtual_machine_extension" "operator_setup" {
   # Azure runs this extension once, so unlike AWS and GCP there is no next-boot
   # retry being preserved here.
   settings = jsonencode({
-    commandToExecute = "powershell -ExecutionPolicy Bypass -Command \"$env:RSP_OPERATOR='${var.operator_username}'; $env:RSP_HOSTS=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${base64encode(var.operator_hosts)}')); $env:RSP_SSH_KEY=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${base64encode(var.operator_ssh_key)}')); Copy-Item 'C:\\\\AzureData\\\\CustomData.bin' 'C:\\\\redstackpro-operator-setup.ps1'; powershell -ExecutionPolicy Bypass -File C:\\\\redstackpro-operator-setup.ps1; exit 0\""
+    commandToExecute = "powershell -ExecutionPolicy Bypass -Command \"$env:RSP_OPERATOR='${var.operator_username}'; $env:RSP_NODE='${var.node_id}'; $env:RSP_HOSTS=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${base64encode(var.operator_hosts)}')); $env:RSP_SSH_KEY=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${base64encode(var.operator_ssh_key)}')); Copy-Item 'C:\\\\AzureData\\\\CustomData.bin' 'C:\\\\redstackpro-operator-setup.ps1'; powershell -ExecutionPolicy Bypass -File C:\\\\redstackpro-operator-setup.ps1; exit 0\""
   })
 }
 

@@ -76,6 +76,9 @@ $rspDone = "C:\Windows\Temp\operator-setup.done"
 if (-not (Test-Path $rspDone)) {
     try {
         $env:RSP_OPERATOR = "${operator_username}"
+        # Its canvas name. The Windows computer name is the cloud's own
+        # (EC2AMAZ-xxxxxxx on AWS), which nothing in the export can match.
+        $env:RSP_NODE = "${node_id}"
         $env:RSP_HOSTS = @'
 ${operator_hosts}
 '@

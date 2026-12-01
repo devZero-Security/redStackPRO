@@ -2134,6 +2134,35 @@ def test_the_report_signs_with_a_key_only_system_can_read():
     assert '"$operator`:R"' in text
 
 
+def test_the_report_names_the_box_the_way_the_export_does():
+    """The report landed and verify.py still said "has not reported its kit".
+    It matches on the host name, and the box was naming itself $env:COMPUTERNAME,
+    which on AWS is the cloud's own EC2AMAZ-xxxxxxx and appears nowhere in the
+    export. Every provider now hands the boot script the canvas node id. See
+    issue #10.
+    """
+    text = _operator_setup_text()
+    assert "$rspNode = $env:RSP_NODE" in text
+    assert "host: $rspNode" in text
+    assert "/opt/redstackpro/status/$rspNode" in text
+    # The cloud's name is still worth having, just not as the identity.
+    assert "computer: $env:COMPUTERNAME" in text
+
+    aws = (ROOT / "src/redstackpro/assets/terraform/modules/aws/host"
+           / "windows-setup.ps1.tftpl").read_text(encoding="utf-8")
+    gcp = (ROOT / "src/redstackpro/assets/terraform/modules/gcp/host"
+           / "windows-startup.ps1.tftpl").read_text(encoding="utf-8")
+    azure = (ROOT / "src/redstackpro/assets/terraform/modules/azure/host"
+             / "main.tf").read_text(encoding="utf-8")
+    assert '$env:RSP_NODE = "${node_id}"' in aws
+    assert '$env:RSP_NODE = "${node_id}"' in gcp
+    assert "$env:RSP_NODE='${var.node_id}'" in azure
+    for mod in ("aws", "gcp"):
+        main = (ROOT / "src/redstackpro/assets/terraform/modules" / mod / "host"
+                / "main.tf").read_text(encoding="utf-8")
+        assert "node_id" in main.split("windows-", 1)[1].split("})", 1)[0], mod
+
+
 def test_verify_stack_checks_the_windows_operator_kit():
     """The reporting above is only worth having if something reads it. A missing
     report is a note rather than a failure: the box may not have finished, and
