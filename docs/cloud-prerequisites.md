@@ -2,7 +2,7 @@
 
 What a cloud identity has to be allowed to do, the quotas that stop a deploy, the
 resource providers Azure needs registered, the sizes each provider offers, and
-what the Azure preflight checks before it applies.
+what each provider's preflight checks before it applies.
 
 The operator guide covers the short version, the tools your machine needs and how
 to log in to each cloud:
@@ -328,6 +328,35 @@ subscription on the account. A subscription covers the whole account, every
 region. redStackPRO generates code and never performs account actions, so you
 subscribe once yourself.
 
+### The AWS preflight
+
+Since 0.11.0 you rarely need to check the quotas above by hand, because the
+deploy asks the account first. After `terraform init` and before
+`terraform apply`, `deploy.sh` runs `aws_preflight.py`, which ships in the
+export. It is read only, uses the AWS CLI you already have, and asks for the
+region in `deploy.tfvars`:
+
+- whether the Elastic IP quota has room for what this export creates, counting
+  one per public host **and one per NAT gateway**, which is the count people get
+  wrong
+- whether the running on-demand vCPU quota has room, counted from the instance
+  types this export really launches and net of what is already running in that
+  region, so a second range is judged honestly
+- when the topology has auto-stop, whether this identity may perform
+  `iam:CreateRole`, `iam:PutRolePolicy`, `iam:PassRole` and
+  `scheduler:CreateSchedule`, which `AmazonEC2FullAccess` does not grant and
+  which would otherwise fail the apply at its last resource, after every host
+  exists
+
+A check that cannot run is a warning, never a stop: an unreadable Service
+Quotas entry falls back to the documented default and says so, and a missing
+region or CLI skips the check rather than blocking a deploy that would have
+worked. Run it on its own at any time:
+
+    python aws_preflight.py .
+
+`REDSTACKPRO_SKIP_PREFLIGHT=1` skips it, on this provider as on the others.
+
 ### Key pair name
 
 An EC2 key pair name is region-global (unique per region across the account). The
@@ -383,6 +412,27 @@ region.
 **Flag:** unlike AWS's `service-quotas` CLI, a GCP quota increase is normally
 requested through the console UI, not a single scriptable command. Confirm the
 current process in the console before planning around a CLI-only flow.
+
+### The GCP preflight
+
+Since 0.11.0 the deploy asks the project first. After `terraform init` and
+before `terraform apply`, `deploy.sh` runs `gcp_preflight.py`, which ships in
+the export. It is read only, uses the `gcloud` CLI you already have, and asks
+for the project, region and zone in `deploy.tfvars`:
+
+- whether **`CPUS_ALL_REGIONS`** has room, which is the quota that actually
+  stops a range here and which another region does not escape, counted from the
+  machine types this export launches and net of what is already running
+- whether the region's own `CPUS` quota has room
+- whether the region's `IN_USE_ADDRESSES` quota has room for the hosts that take
+  an external address; Cloud NAT needs none of its own
+- whether the APIs the generated code needs are enabled, since Terraform does
+  not enable them and a disabled one fails the apply partway
+
+As on AWS, a check that cannot run is a warning rather than a stop. Run it on
+its own at any time:
+
+    python gcp_preflight.py .
 
 ## Azure quotas and setup
 
