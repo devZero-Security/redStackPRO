@@ -515,6 +515,13 @@ def validate_document(body: DocumentSubmission,
 
 
 def _validation_response(document, provider):
+    # compile refuses an unknown provider; validate used to let it through to
+    # the registry lookup, which raised KeyError and became a 500. This loop is
+    # the agent interface, so an unknown name answers like any other bad input.
+    # None stays valid: it means the provider-specific checks are skipped.
+    if provider is not None and provider not in registry.providers:
+        raise invalid("No such provider: %s" % provider,
+                      provider=provider, known=sorted(registry.providers))
     findings = _findings(document, provider)
     count = {s: sum(1 for f in findings if f["severity"] == s)
              for s in ("error", "warning", "info")}

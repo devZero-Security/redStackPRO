@@ -587,7 +587,7 @@ def _main(plan):
     # cross-peering firewall paths match by subnet CIDR, the same as gcp.
     for edge in plan.ctx.by_role.get("peers", []):
         a, b = edge["source"], edge["target"]
-        lines += ["", 'module "%s" {' % plan.ref(edge["id"])] + align([
+        pairs = [
             ("source", '"./modules/azure/peering"'),
             ("name", '"%s"' % plan.tag(edge["id"])),
             ("resource_group", "azurerm_resource_group.this.name"),
@@ -595,7 +595,18 @@ def _main(plan):
             ("vnet_a_id", "module.%s.id" % plan.ref(a)),
             ("vnet_b_name", "module.%s.name" % plan.ref(b)),
             ("vnet_b_id", "module.%s.id" % plan.ref(b)),
-        ]) + ["}"]
+        ]
+        # Azure holds a VNet in Updating for the length of a PutSubnetOperation
+        # and refuses to peer a VNet that is not Succeeded. The arguments above
+        # name only the VNets, so terraform is free to create the peering while
+        # a sibling subnet is still being written, and the apply dies with
+        # ReferencedResourceNotProvisioned. Seen live. Waiting on both sides'
+        # subnets is the only ordering that rules it out.
+        waits = ["module.%s" % plan.ref(s["id"])
+                 for net in (a, b) for s in plan.segments_in(net)]
+        if waits:
+            pairs.append(("depends_on", "[%s]" % ", ".join(waits)))
+        lines += ["", 'module "%s" {' % plan.ref(edge["id"])] + align(pairs) + ["}"]
 
     if has_jumpbox:
         jumps = [n for n in plan.hosts() if n["kind"] == "jumpbox"]

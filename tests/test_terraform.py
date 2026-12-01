@@ -2175,3 +2175,33 @@ def test_verify_stack_checks_the_windows_operator_kit():
     assert "reported an INCOMPLETE operator kit" in text
     # An export with no Windows operator must not fail this check.
     assert "this export has no Windows operator" in text
+
+
+def test_an_azure_peering_waits_for_both_sides_subnets():
+    """Azure holds a VNet in Updating for the length of a
+    PutSubnetOperation and refuses to peer a VNet that is not Succeeded.
+    Naming only the VNets let terraform build the peering beside a subnet
+    that was still being written, and a live apply died with
+    ReferencedResourceNotProvisioned. Every subnet on both sides has to be
+    in the wait list."""
+    from shipped import example
+
+    doc = example("peered.json")
+    nets = {n["id"] for n in doc["nodes"] if n["kind"] == "network"}
+    segs = [n for n in doc["nodes"] if n["kind"] == "segment"]
+    assert nets and segs and any(e["role"] == "peers"
+                                 for e in doc["edges"])
+
+    main = files(doc, provider="azure")["terraform/main.tf"]
+    blocks = [b for b in main.split('module "')
+              if "modules/azure/peering" in b]
+    assert blocks, "peered.json should generate a peering module"
+
+    for block in blocks:
+        body = block.split(chr(10) + '}')[0]
+        assert "depends_on" in body, body
+        waits = body.split("depends_on")[1]
+        for seg in segs:
+            ref = seg["id"].replace("-", "_")
+            # the module name carries the topology prefix, match the tail
+            assert ref in waits, (ref, waits)

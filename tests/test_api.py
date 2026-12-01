@@ -220,6 +220,33 @@ def test_validate_against_a_provider_catches_capability_gaps(client, topology_id
     assert any(f["code"] == "CAP002" for f in body["findings"])
 
 
+def test_validate_refuses_a_provider_that_does_not_exist(client, document):
+    """compile already answered this with a message; validate reached the
+    registry with the name and the KeyError surfaced as a 500. The agent
+    interface should not hand back a crash for a typo."""
+    r = client.post(V1 + "/validate",
+                    json={"provider": "notacloud", "document": document})
+    assert r.status_code != 500
+    body = r.json()
+    assert "notacloud" in body["message"]
+    assert "aws" in body["details"]["known"]
+
+
+def test_validate_on_a_stored_topology_refuses_an_unknown_provider(
+        client, topology_id):
+    r = client.post(V1 + "/topologies/%s/validate?provider=notacloud"
+                    % topology_id)
+    assert r.status_code != 500
+    assert "notacloud" in r.json()["message"]
+
+
+def test_validate_without_a_provider_still_runs(client, document):
+    """None is not an unknown provider, it means skip the provider checks."""
+    r = client.post(V1 + "/validate", json={"document": document})
+    assert r.status_code == 200
+    assert "findings" in r.json()
+
+
 def test_agent_submits_a_document_without_storing_it(client, document):
     """Post a whole topology, get failures with reasons, iterate. That loop is
     the agent interface. See architecture.md."""
