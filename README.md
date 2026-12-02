@@ -104,7 +104,7 @@ The whole canvas in one container, the API and the web app on one port:
     docker compose up                    # http://127.0.0.1:8000
     docker compose up --build            # build the image from this checkout instead
 
-Compose runs the image it pins, `ghcr.io/devzero-security/redstackpro:0.11.0`,
+Compose runs the image it pins, `ghcr.io/devzero-security/redstackpro:0.11.1`,
 pulling it from GHCR and building it from this checkout only when the pull fails.
 Or run the published image without compose (`:latest` and `:0.10.0` are the same
 build):
