@@ -14,8 +14,8 @@ and CredSSP hands you the admin's plaintext credential.
 > below is authored from the blueprint and not yet run end to end.** Every
 > host, user, credential and scheduled task below was read out of
 > `frontend/public/goad/minilab.json`. The commands follow the usual redStackPRO
-> shape but carry no "Live verification" block and should not be trusted the way
-> the validated parts of the [GOAD series](../goad/README.md) can be. Verify on a
+> shape but have not been run here, so do not trust them the way you can trust
+> the validated parts of the [GOAD series](../goad/README.md). Verify on a
 > deploy before relying on it.
 
 ## Methodology

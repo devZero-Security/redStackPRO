@@ -16,8 +16,8 @@ known limit, of which this is the concrete instance.
 > **Status: authored from the lab's own blueprint and the roles that plant it, not
 > yet run against a live range.** Every fact below was read out of
 > `frontend/public/goad/nha.json` and the compiled artifact. The commands follow
-> the series' usual shape but carry no "Live verification" block, and should not
-> be trusted the way parts 01-12 of the GOAD series can be. Verify on a deploy
+> the series' usual shape but have not been run here, so do not trust them the
+> way you can trust parts 01-12 of the GOAD series. Verify on a deploy
 > before relying on it.
 
 ## Methodology
