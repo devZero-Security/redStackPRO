@@ -3,6 +3,40 @@
 All notable changes to redStackPRO are recorded here. The project uses semantic
 versioning, and dates are UTC.
 
+## [0.11.1] (2026-12-02)
+
+### Fixed
+
+- A reboot now actually retries a failed operator kit. The desktop marker told
+  the operator that rebooting would redo a package that did not install, and on
+  a live AWS range it did not, because the retry depended on the cloud re-running
+  user data and EC2Launch does not. The script now registers its own scheduled
+  task, which runs at startup as SYSTEM, re-runs the kit, and unregisters itself
+  once every package is installed. That is ours rather than the provider's, so it
+  behaves the same on all three clouds, and it is the same approach the GCP domain
+  controller promotion already uses. The retry deliberately does not redo the
+  hosts file or the SSH key: the hosts step appends, so repeating it would stack a
+  duplicate block on every boot, and the key is already on disk from the first
+  run. If the task cannot be registered, the marker says so instead of promising
+  a retry that will not happen.
+
+- `deploy.ps1` works from a path containing an apostrophe or a space. It builds a
+  bash command line from the directory it sits in, and both characters broke the
+  quoting, so an export unzipped under a folder like `C:\Users\O'Brien\ranges`
+  failed at the first command with a shell error that said nothing about the path.
+
+- `python -m redstackpro` runs the CLI. It answered "cannot be directly executed",
+  which reads like a broken install rather than a missing entry point. The console
+  script is still the documented way in, but `python -m` is what you reach for when
+  the scripts directory is not on PATH, which is the normal state of a fresh
+  virtualenv on Windows and of a `pip install --user`.
+
+- The offense briefing no longer describes a redirector the stack does not have.
+  The intro already checked whether one existed, but the bullets below it did not,
+  so a stack built without a redirector told its operator that a beacon calls a
+  front door that was never deployed. It now says that a beacon calls the
+  teamserver's own address and nothing stands in front of it.
+
 ## [0.11.0] (2026-12-01)
 
 ### Added
