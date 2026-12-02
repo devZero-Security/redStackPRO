@@ -4,7 +4,7 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/license-MIT-3B9EFF" alt="MIT license">
-  <img src="https://img.shields.io/badge/version-0.10.0-CF2127" alt="version 0.10.0">
+  <img src="https://img.shields.io/badge/version-0.11.1-CF2127" alt="version 0.11.1">
   <img src="https://img.shields.io/badge/providers-GCP%20%7C%20AWS%20%7C%20Azure-3B9EFF" alt="providers GCP, AWS, and Azure">
   <img src="https://img.shields.io/badge/status-prerelease%20beta-A97BFF" alt="status prerelease beta">
   <img src="https://img.shields.io/badge/exports-Terraform%20%2B%20Ansible-844FBA?logo=terraform&logoColor=white" alt="Terraform and Ansible">
@@ -106,8 +106,8 @@ The whole canvas in one container, the API and the web app on one port:
 
 Compose runs the image it pins, `ghcr.io/devzero-security/redstackpro:0.11.1`,
 pulling it from GHCR and building it from this checkout only when the pull fails.
-Or run the published image without compose (`:latest` and `:0.10.0` are the same
-build):
+Or run the published image without compose (`:latest` and `:0.11.1` both point at
+this release):
 
     docker run -p 8000:8000 -v redstackpro-data:/data \
       ghcr.io/devzero-security/redstackpro:latest
