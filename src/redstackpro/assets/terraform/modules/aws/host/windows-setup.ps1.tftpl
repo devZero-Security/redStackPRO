@@ -98,13 +98,15 @@ ${operator_ssh_key}
         $rspOut.Dispose()
         & powershell.exe -ExecutionPolicy Bypass -File $rspScript
         # Only mark it done when the kit actually installed. operator_setup.ps1
-        # exits non-zero when a package failed all its retries, and <persist>
-        # reruns this script on every boot, so leaving the marker off is what
-        # turns a reboot into a retry.
+        # exits non-zero when a package failed all its retries. The marker is
+        # not on its own what retries the kit: EC2Launch v2 does not rerun user
+        # data on a reboot, whatever <persist> says, so operator_setup.ps1
+        # registers a startup task of its own for that. Leaving the marker off
+        # still matters for a stop and start, which does rerun this script.
         if ($LASTEXITCODE -eq 0) {
             New-Item -ItemType File -Path $rspDone -Force | Out-Null
         } else {
-            Write-Host "operator setup incomplete (exit $LASTEXITCODE), will retry on next boot"
+            Write-Host "operator setup incomplete (exit $LASTEXITCODE); its startup task retries it"
         }
     } catch {
         Write-Host "operator setup failed: $_"

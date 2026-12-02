@@ -1867,10 +1867,15 @@ def test_the_operator_setup_markers_do_not_claim_a_kit_that_is_missing():
     "modules/gcp/host/windows-startup.ps1.tftpl",
 ])
 def test_the_boot_wrapper_withholds_the_done_marker_when_the_kit_failed(wrapper):
-    """AWS <persist> and the GCP startup script both rerun on every boot, and
-    the operator-setup.done marker is what short-circuits them. Writing it
+    """The operator-setup.done marker short-circuits the kit, so writing it
     unconditionally meant a reboot could never repair a half-installed kit,
     which is why the user's box stayed broken until a full rebuild.
+
+    What reruns the kit differs by provider, and the message has to match it.
+    The GCP startup script really does run on every boot. EC2Launch v2 does not
+    rerun user data on a reboot whatever <persist> says, which is issue #17, so
+    on AWS the startup task operator_setup.ps1 registers is what retries, and
+    the message must not promise the boot itself will.
     """
     text = (ROOT / "src/redstackpro/assets/terraform" / wrapper).read_text(
         encoding="utf-8")
@@ -1879,7 +1884,11 @@ def test_the_boot_wrapper_withholds_the_done_marker_when_the_kit_failed(wrapper)
     mark = text.index("New-Item -ItemType File -Path $rspDone")
     guard = text.index("if ($LASTEXITCODE -eq 0) {")
     assert run < guard < mark, "the done marker must sit behind the exit check"
-    assert "will retry on next boot" in text
+    if "aws" in wrapper:
+        assert "its startup task retries it" in text
+        assert "will retry on next boot" not in text
+    else:
+        assert "will retry on next boot" in text
 
 
 def test_the_azure_operator_extension_survives_a_failed_kit():
